@@ -182,11 +182,10 @@ image = (
     volumes={POPULACE_MOUNT: POPULACE_VOLUME},
     timeout=600,
     memory=8192,
-    # Scale to zero when idle. min_containers=1 billed this container around
-    # the clock with almost no traffic: about $1.68/day at the default CPU and
-    # about $10.8/day once cpu=8 was added (Modal billing, May-Sep 2026). A
-    # container stays up 15 minutes after the last request, so a demo session
-    # pays one cold start, not one per click.
+    # A minimum of one container bills around the clock, even without requests.
+    # An idle container can stay up for scaledown_window seconds after its last
+    # request so nearby requests can reuse it. A request after scale-down
+    # incurs a cold start.
     min_containers=0,
     scaledown_window=900,
 )

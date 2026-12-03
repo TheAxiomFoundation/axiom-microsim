@@ -182,9 +182,12 @@ image = (
     volumes={POPULACE_MOUNT: POPULACE_VOLUME},
     timeout=600,
     memory=8192,
-    # PE microsim warmup is heavy; keep one container hot to avoid
-    # paying the cold start on every reform run.
-    min_containers=1,
+    # A minimum of one container bills around the clock, even without requests.
+    # An idle container can stay up for scaledown_window seconds after its last
+    # request so nearby requests can reuse it. A request after scale-down
+    # incurs a cold start.
+    min_containers=0,
+    scaledown_window=900,
 )
 @modal.asgi_app()
 def web():

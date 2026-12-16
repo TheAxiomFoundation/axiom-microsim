@@ -325,10 +325,10 @@ class CompareResponse(BaseModel):
     elapsed_seconds: float
 
 
-# Both in-process caches live for the life of a Modal container, which can
-# serve requests for hours. A plain dict would grow with every distinct
-# (program, state, year, overrides) tuple a caller invents — each compare
-# entry holds two full decile breakdowns — so both are bounded LRUs. The
+# Both in-process caches live for the life of a Modal container.
+# A plain dict would grow with every distinct (program, state, year,
+# overrides) tuple a caller invents — each compare entry holds two full
+# decile breakdowns — so both are bounded LRUs. The
 # working set is tiny (three prewarmed baselines plus whatever sliders the
 # UI is showing), so eviction only ever discards genuinely cold entries.
 _CACHE_MAX_ENTRIES = 64
@@ -351,9 +351,8 @@ def _lru_put(cache: OrderedDict, key, value) -> None:
 
 
 # PE output is deterministic in (program, state, year, overrides), so
-# identical requests can reuse the last result instead of paying the
-# multi-minute recompute. PE code and population data are assumed fixed
-# for this process lifetime; changing either requires restarting the process.
+# identical requests can reuse the last result. PE code and population data
+# must stay fixed for the process lifetime. Restart if either changes.
 # Single-flight: concurrent identical requests wait on the first compute
 # (matters during startup prewarm) instead of stacking PE subprocesses.
 _COMPARE_CACHE: OrderedDict[str, CompareResponse] = OrderedDict()
@@ -967,8 +966,8 @@ def _tax_deciles(tax: np.ndarray, weight: np.ndarray) -> list[DecileBinOut]:
 # --- Startup prewarm ---------------------------------------------------------
 # The three default panels always request the same baselines. A background
 # thread computes them at container start (opt-in via AXIOM_PREWARM=1; Modal
-# sets it), so a click after it finishes, including the multi-minute PE
-# /compare baseline, hits the caches. A click before then can still run cold.
+# sets it), so later requests can reuse both Axiom and PE results.
+# A click before the thread finishes can still run cold.
 
 _PREWARM_TARGETS = [
     ("federal-ctc", "US"),

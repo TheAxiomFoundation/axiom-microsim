@@ -183,22 +183,20 @@ image = (
 @app.function(
     image=image,
     volumes={POPULACE_MOUNT: POPULACE_VOLUME},
-    # Above Vercel's 800s compare cap so Modal is never the first to kill
-    # a PE run mid-flight (reform compares run two full sims).
+    # The server reuses cached baselines and computes only missing results.
+    # Allow more time than the 800s Vercel cap for /compare.
     timeout=900,
     memory=8192,
-    # Modal's default CPU reservation ran reform microsims ~15x slower
-    # than the local benchmark and pushed PE /compare past Vercel's cap.
+    # Reserve CPU for the calculations behind PolicyEngine comparisons.
     cpu=8.0,
-    # Scale to zero when idle: an always-warm 8-core container cost ~$320/mo
-    # doing nothing. Containers spin up on the first request and stay hot
-    # for 15 minutes after the last one, so a demo session pays one cold
-    # start, not one per click.
+    # A minimum of one container bills around the clock, even without requests.
+    # An idle container can stay up for scaledown_window seconds after its last
+    # request so nearby requests can reuse it. A request after scale-down
+    # incurs a cold start.
     min_containers=0,
     scaledown_window=900,
 )
-# Without this, one multi-minute PE /compare holds the container's single
-# input slot and every /microsim slider run queues behind it into a 504.
+# Let /microsim requests run while /compare is busy.
 @modal.concurrent(max_inputs=4)
 @modal.asgi_app()
 def web():

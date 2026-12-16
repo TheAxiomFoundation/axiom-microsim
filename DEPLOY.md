@@ -98,9 +98,9 @@ vercel --prod
 ```
 
 After Vercel deploys, the Next.js `/api/*` routes pick up
-`AXIOM_MICROSIM_URL` and proxy every request to Modal. A cold `/compare`
-takes about 8 minutes in production (PolicyEngine warm-up), so the Vercel
-function allows 800s.
+`AXIOM_MICROSIM_URL` and proxy every request to Modal. A cold PolicyEngine
+comparison can take minutes, so `web/vercel.json` allows 800 seconds for
+`/api/compare`.
 
 ## What lives where
 

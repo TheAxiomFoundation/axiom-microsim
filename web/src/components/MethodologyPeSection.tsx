@@ -75,10 +75,9 @@ export function MethodologyPeSection() {
         <code className="font-mono text-[0.85em] text-accent">
           policyengine_us.Microsimulation
         </code>
-        . The server caches recent results and computes the default
-        baselines when a container starts. When the cache doesn't hold a
-        result, the server recomputes PE from scratch, which can take
-        several minutes.
+        . The server precomputes the default baselines when a container
+        starts. It reuses recent results and baselines saved on disk,
+        computing only what is missing. A cold comparison can take minutes.
       </p>
       {SCOPES.map((s) => (
         <PeRow key={s.id} scope={s} />

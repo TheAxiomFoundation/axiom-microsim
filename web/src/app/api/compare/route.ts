@@ -15,9 +15,7 @@ const COMPARE_TIMEOUT_MS = 790_000;
 // can only ever shorten that window, never extend it. FastAPI emits no
 // headers until the handler returns, so a cold PE /compare that needs more
 // than 300s would be cut at 300s rather than at the 790s we advertise.
-// Measured: the limit applies per redirect hop, so Modal's long-poll 303s do
-// reset it — but that is Modal's current behaviour, not a contract, and a
-// direct upstream has no hops at all. Set it explicitly to cover the window.
+// Set both undici timeouts to cover the whole window.
 //
 // This deliberately calls undici's own `fetch` instead of the global one: a
 // dispatcher only works with the undici instance that built it, and global

@@ -15,11 +15,12 @@ import copy
 import os
 from collections.abc import Iterator
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import numpy as np
 import orjson
 import pytest
-from hypothesis import given, settings
+from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 
 from _artifacts import CO_SNAP_UNTYPED, CTC_UNTYPED, load_artifact, write_artifact
@@ -60,8 +61,15 @@ def _ctc_batch(ages: list[int]) -> TaxUnitBatch:
 
 
 @pytest.mark.parametrize("program", ["co-snap", "federal-ctc"])
-def test_same_shaped_batches_never_share_an_encoded_request(program, monkeypatch, tmp_path):
-    """Projection, encoding and caching run for real; only the engine process is a double."""
+@settings(
+    max_examples=12, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture]
+)
+@example(child=10, adult=30)
+@given(child=st.integers(0, 16), adult=st.integers(18, 39))
+def test_same_shaped_batches_never_share_an_encoded_request(
+    program, monkeypatch, tmp_path, child, adult
+):
+    """Each distinct batch is encoded once, even when an equal copy arrives later."""
     sent: list[bytes] = []
 
     def run_engine(cmd, *, input, capture_output):
@@ -84,14 +92,17 @@ def test_same_shaped_batches_never_share_an_encoded_request(program, monkeypatch
         monkeypatch.setattr(M, "_ctc_artifact_for", lambda overrides: (CTC_UNTYPED, None))
         run, batch = M.run_federal_ctc, _ctc_batch
 
-    run(batch([40, 10]))
-    run(batch([40, 30]))
-    run(batch([40, 10]))
+    # Both request builders serialize on a miss, including when overwriting a key.
+    with patch.object(M.orjson, "dumps", wraps=orjson.dumps) as encode:
+        run(batch([40, child]))
+        run(batch([40, adult]))
+        run(batch([40, child]))
 
     first, other, repeat = sent
     assert first != other, "a second batch of the same shape read the first batch's request"
     assert repeat == first
-    assert len(cache) == 2, "an equal batch rebuilt its encoded request"
+    assert len(cache) == 2
+    assert encode.call_count == 2, "an equal batch rebuilt its encoded request"
 
 
 def _ints(n: int) -> st.SearchStrategy[np.ndarray]:

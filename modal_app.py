@@ -173,6 +173,9 @@ image = (
         # Modal that's the SAME interpreter the FastAPI app runs in.
         "AXIOM_PE_PYTHON": "/usr/local/bin/python",
         "AXIOM_PE_SCRIPT": "/opt/axiom-microsim/scripts/compute_pe_one.py",
+        # Precompute the three default baselines (incl. the slow PE ones)
+        # when a container starts, so clicks after that hit the caches.
+        "AXIOM_PREWARM": "1",
     })
 )
 
@@ -180,12 +183,23 @@ image = (
 @app.function(
     image=image,
     volumes={POPULACE_MOUNT: POPULACE_VOLUME},
-    timeout=600,
+    # The server reuses cached baselines and computes only missing results.
+    # Allow more time than the 800s Vercel cap for /compare.
+    timeout=900,
     memory=8192,
-    # PE microsim warmup is heavy; keep one container hot to avoid
-    # paying the cold start on every reform run.
-    min_containers=1,
+    # Reserve CPU for the calculations behind PolicyEngine comparisons.
+    cpu=8.0,
+    # A minimum of one container bills around the clock, even without requests.
+    # An idle container can stay up for scaledown_window seconds after its last
+    # request so nearby requests can reuse it. A request after scale-down
+    # incurs a cold start.
+    min_containers=0,
+    # Each container holds four inputs and eight CPUs; cap public load at two containers.
+    max_containers=2,
+    scaledown_window=900,
 )
+# Let /microsim requests run while /compare is busy.
+@modal.concurrent(max_inputs=4)
 @modal.asgi_app()
 def web():
     from axiom_microsim.server import app as fastapi_app

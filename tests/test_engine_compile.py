@@ -86,9 +86,10 @@ SHELTER_INPUT = "snap_excess_shelter_deduction"
 def _reads_input(node: object, name: str) -> bool:
     """Whether a compiled program reads ``name`` as a plain input.
 
-    The engine reports an input missing only from an ``input`` reference
-    (axiom-rules-engine ``src/spec.rs``: ``ScalarExprSpec::Input`` and
-    ``RelatedValueRefSpec::Input``). An ``input_or_else`` reference falls back to
+    On the engines that compile CO SNAP today (f2412104 and 98af0dc), only an
+    ``input`` reference can report an input missing (``src/spec.rs``:
+    ``ScalarExprSpec::Input`` and ``RelatedValueRefSpec::Input``). Later engines
+    add ``role_input`` and ``input_for_year``, which can too. An ``input_or_else`` reference falls back to
     its default, and a ``derived`` reference reads a value the program computes.
     """
     if isinstance(node, dict):

@@ -19,13 +19,16 @@ import inspect
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
+import time
 from collections import OrderedDict
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import date
 from hashlib import sha256
 from pathlib import Path
+from threading import Lock
 from typing import Literal
 
 import numpy as np
@@ -33,6 +36,7 @@ import orjson
 from ruamel.yaml import YAML
 
 from ..data.ecps_loader import EcpsBatch, TaxUnitBatch
+from ..data.population_identity import file_identity, population_identity
 from ..project.co_snap import CoSnapProjection, project as project_co_snap
 from ..project.federal_ctc import FedCtcProjection, project as project_federal_ctc
 from ..project.federal_income_tax import (
@@ -52,35 +56,41 @@ REQUEST_CACHE_MAX_ENTRIES = 8
 
 
 class _BoundedRequestCache:
-    """Tiny LRU keyed by tuple → bytes. Move-to-end on get and put."""
+    """Thread-safe LRU keyed by tuple → bytes. Move-to-end on get and put."""
 
     def __init__(self, max_entries: int = REQUEST_CACHE_MAX_ENTRIES) -> None:
         self._max = max_entries
         self._d: OrderedDict[tuple, bytes] = OrderedDict()
+        self._lock = Lock()
 
     def get(self, key: tuple) -> bytes | None:
-        v = self._d.get(key)
-        if v is not None:
-            self._d.move_to_end(key)
-        return v
+        with self._lock:
+            v = self._d.get(key)
+            if v is not None:
+                self._d.move_to_end(key)
+            return v
 
     def __contains__(self, key: tuple) -> bool:
-        return key in self._d
+        with self._lock:
+            return key in self._d
 
     def __getitem__(self, key: tuple) -> bytes:
-        v = self._d[key]
-        self._d.move_to_end(key)
-        return v
+        with self._lock:
+            v = self._d[key]
+            self._d.move_to_end(key)
+            return v
 
     def __setitem__(self, key: tuple, value: bytes) -> None:
-        if key in self._d:
-            self._d.move_to_end(key)
-        self._d[key] = value
-        while len(self._d) > self._max:
-            self._d.popitem(last=False)
+        with self._lock:
+            if key in self._d:
+                self._d.move_to_end(key)
+            self._d[key] = value
+            while len(self._d) > self._max:
+                self._d.popitem(last=False)
 
     def __len__(self) -> int:
-        return len(self._d)
+        with self._lock:
+            return len(self._d)
 
 
 # --- Locations ---------------------------------------------------------------
@@ -208,6 +218,25 @@ CO_SNAP_EXCESS_SHELTER_OUTPUT = "us-co:regulations/10-ccr-2506-1/4.407.3#excess_
 FED_SNAP_EXCESS_SHELTER_INPUT = "us:statutes/7/2014/e/6/A#input.snap_excess_shelter_deduction"
 
 
+def _batch_digest(batch: EcpsBatch | TaxUnitBatch) -> str:
+    """Hash a batch's contents, so a caller's own batch never reads another's cached bytes."""
+    digest = sha256()
+
+    def add(name: str, array: np.ndarray) -> None:
+        digest.update(f"{name}:{array.dtype.str}:{array.shape}:".encode())
+        digest.update(repr(array.tolist()).encode() if array.dtype.hasobject else array.tobytes())
+
+    for name, value in sorted(vars(batch).items()):
+        if isinstance(value, np.ndarray):
+            add(name, value)
+        elif isinstance(value, dict):
+            for column in sorted(value):
+                add(f"{name}.{column}", np.asarray(value[column]))
+        else:
+            digest.update(f"{name}={value!r};".encode())
+    return digest.hexdigest()
+
+
 def run_co_snap(
     batch: EcpsBatch,
     *,
@@ -217,7 +246,14 @@ def run_co_snap(
 ) -> MicrosimResult:
     projection = project_co_snap(batch, period_year=period_year)
     artifact_path, scratch = _artifact_for(overrides)
-    cache_key = ("co-snap", batch.state, period_year, outputs)
+    cache_key = (
+        "co-snap",
+        batch.state,
+        period_year,
+        outputs,
+        population_identity(),
+        _batch_digest(batch),
+    )
     try:
         out = _execute_compiled(
             projection,
@@ -256,7 +292,14 @@ def run_federal_ctc(
     """
     projection = project_federal_ctc(batch, period_year=period_year)
     artifact_path, scratch = _ctc_artifact_for(overrides)
-    cache_key = ("federal-ctc", batch.state, period_year, outputs)
+    cache_key = (
+        "federal-ctc",
+        batch.state,
+        period_year,
+        outputs,
+        population_identity(),
+        _batch_digest(batch),
+    )
     try:
         out = _execute_ctc(
             projection,
@@ -627,34 +670,44 @@ def _staged_rules_trees(*, include_co: bool = False) -> Path:
         raise FileNotFoundError(f"rules-us missing at {RULES_US_DIR}")
     if include_co and not RULES_US_CO_DIR.exists():
         raise FileNotFoundError(f"rules-us-co missing at {RULES_US_CO_DIR}")
+    t0 = time.time()
     scratch = Path(tempfile.mkdtemp(prefix="axiom-microsim-rules-"))
     with _cleaned_up_on_failure(scratch):
         shutil.copytree(RULES_US_DIR, scratch / "rulespec-us", symlinks=False)
         if include_co:
             shutil.copytree(RULES_US_CO_DIR, scratch / "rulespec-us-co", symlinks=False)
+    sys.stderr.write(f"[timing] stage rules trees: {time.time() - t0:.2f}s\n")
     return scratch
 
 
 _BASELINE_RULES_SCRATCH: Path | None = None
 
 
+def _checkout_runs_in_place() -> bool:
+    """Whether the engine names modules correctly straight from ``RULES_US_DIR``.
+
+    A flat checkout needs a ``rulespec-`` component in its resolved path, and a
+    jurisdiction-layout one must itself be named ``rulespec-us``.
+    """
+    resolved = RULES_US_DIR.resolve()
+    if _rules_layout(RULES_US_DIR) == "flat":
+        return any(part.startswith("rulespec-") for part in resolved.parts)
+    return resolved.name == "rulespec-us"
+
+
 def _baseline_rules_tree() -> _RulesTree:
     """A rules-us tree the engine names correctly, for unpatched dense compiles.
 
-    A flat checkout needs a ``rulespec-`` component in its resolved path, and a
-    jurisdiction-layout one must itself be named ``rulespec-us``. If the
-    checkout already qualifies (Modal), use it as-is; otherwise stage one
+    If the checkout already qualifies (Modal), use it as-is; otherwise stage one
     persistent copy per process and reuse it.
     """
     global _BASELINE_RULES_SCRATCH
     if not RULES_US_DIR.exists():
         raise FileNotFoundError(f"rules-us missing at {RULES_US_DIR}")
-    resolved = RULES_US_DIR.resolve()
-    if _rules_layout(RULES_US_DIR) == "flat":
-        if any(part.startswith("rulespec-") for part in resolved.parts):
+    if _checkout_runs_in_place():
+        if _rules_layout(RULES_US_DIR) == "flat":
             return _RulesTree("flat", RULES_US_DIR, RULES_US_CO_DIR)
-    elif resolved.name == "rulespec-us":
-        return _RulesTree("jurisdiction", resolved)
+        return _RulesTree("jurisdiction", RULES_US_DIR.resolve())
     if _BASELINE_RULES_SCRATCH is None or not _BASELINE_RULES_SCRATCH.exists():
         _BASELINE_RULES_SCRATCH = _staged_rules_trees()
     return _scratch_tree(_BASELINE_RULES_SCRATCH)
@@ -822,6 +875,7 @@ def _execute_ctc(
     cache_key: tuple | None = None,
 ) -> dict[str, np.ndarray]:
     """Build a CompiledExecutionRequest for §24(h) and run it."""
+    t0 = time.time()
     request_bytes = _build_ctc_request_bytes(
         projection,
         period_year,
@@ -829,12 +883,15 @@ def _execute_ctc(
         cache_key=cache_key,
         layout=_ctc_layout(artifact_path),
     )
+    sys.stderr.write(f"[timing] ctc build request: {time.time() - t0:.2f}s\n")
 
+    t0 = time.time()
     proc = subprocess.run(
         [str(ENGINE_BIN), "run-compiled", "--artifact", str(artifact_path)],
         input=request_bytes,
         capture_output=True,
     )
+    sys.stderr.write(f"[timing] ctc engine run: {time.time() - t0:.2f}s\n")
     if proc.returncode != 0:
         raise RuntimeError(f"engine failed:\n{proc.stderr.strip()[:1500]}")
     response = orjson.loads(proc.stdout)
@@ -962,11 +1019,13 @@ def _compile(program_yaml: Path, output_json: Path, tree: _RulesTree) -> None:
         raise FileNotFoundError(
             f"Engine binary missing at {ENGINE_BIN}. Run scripts/setup_engine.sh once."
         )
+    t0 = time.time()
     subprocess.run(
         _compile_command(program_yaml, output_json, tree),
         check=True,
         capture_output=True,
     )
+    sys.stderr.write(f"[timing] engine compile {program_yaml.name}: {time.time() - t0:.2f}s\n")
 
 
 # --- Execute -----------------------------------------------------------------
@@ -988,12 +1047,13 @@ def _execute_compiled(
     if cache_key is not None:
         cache_key = (*cache_key, layout.slot_kinds)
         # Plain inputs are shared across reforms. Bridged inputs include a
-        # deduction computed by this artifact, so keep them under its content
-        # hash (reforms use temporary paths; a baseline can be rebuilt in place).
+        # deduction computed by this artifact and engine, so track both
+        # (reforms use temporary paths; a baseline can be rebuilt in place).
         bridge_cache_key = (
             *cache_key,
             "shelter-bridge",
             sha256(artifact_path.read_bytes()).digest(),
+            file_identity(ENGINE_BIN),
         )
         request_bytes = _CO_SNAP_REQUEST_CACHE.get(bridge_cache_key)
         if request_bytes is None:
@@ -1276,7 +1336,9 @@ def _patch_yaml(path: Path, override: ParameterOverride) -> None:
         if "values" not in version:
             raise ValueError(f"{override.parameter} has no values to scale")
         for k in version["values"]:
-            scaled = version["values"][k] * (override.multiplier or 1.0)
+            scaled = version["values"][k] * (
+                1.0 if override.multiplier is None else override.multiplier
+            )
             # Preserve rate-style decimals, round money-style integers.
             # Heuristic: if the original was an int and the scale stays
             # whole-cent-ish, round to int; otherwise keep float precision.
@@ -1296,7 +1358,8 @@ def _patch_yaml(path: Path, override: ParameterOverride) -> None:
             raise ValueError(
                 f"scale_formula needs a numeric-literal formula on {override.parameter}"
             ) from exc
-        version["formula"] = str(round(n * (override.multiplier or 1.0), 2))
+        multiplier = 1.0 if override.multiplier is None else override.multiplier
+        version["formula"] = str(round(n * multiplier, 2))
     elif override.patch_kind == "set_formula":
         version["formula"] = override.formula
 

@@ -135,6 +135,8 @@ def test_catalogued_target_exists_and_accepts_its_kinds(
     root = {"rules-us": runtime.RULES_US_DIR, "rules-us-co": runtime.RULES_US_CO_DIR}[repo]
     if not root.exists():
         pytest.skip(f"rules tree not found at {root}; set AXIOM_RULES_US_DIR")
+    if repo == "rules-us" and runtime._rules_layout(root) == "jurisdiction":
+        root = root / runtime.JURISDICTION_DIRS[repo]
     path = root / relative
     assert path.is_file(), f"catalogued rule file does not exist: {path}"
     with path.open() as stream:

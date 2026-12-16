@@ -225,10 +225,21 @@ def test_default_population_uses_cached_pin_without_download(inputs, monkeypatch
     _assert_recomputed("federal-ctc", lambda: _replace(population, "mtime_ns"))
 
 
-def test_dense_rules_fingerprint_tracks_executed_staged_copy(inputs, monkeypatch, tmp_path):
+# The flat checkout's path has no "rulespec-" part. The monorepo's does, but the
+# engine needs the root itself to be named rulespec-us, so both run from a copy.
+@pytest.mark.parametrize(
+    ("checkout", "layout_dir"),
+    [("source-rules", "statutes"), ("rulespec-worktrees/main", "us")],
+    ids=["flat", "monorepo"],
+)
+def test_dense_rules_fingerprint_tracks_executed_staged_copy(
+    inputs, monkeypatch, tmp_path, checkout, layout_dir
+):
     _, source, _, _ = inputs
-    noncanonical = tmp_path / "source-rules"
+    noncanonical = tmp_path / checkout
+    noncanonical.parent.mkdir(exist_ok=True)
     source.rename(noncanonical)
+    (noncanonical / layout_dir).mkdir()
     staged = tmp_path / "stage"
     active = staged / "rulespec-us"
     active.mkdir(parents=True)

@@ -542,11 +542,7 @@ def _baseline_inputs(program: str) -> tuple:
         # artifact. Noncanonical checkouts run from a persistent staged copy.
         root = _runtime.RULES_US_DIR
         scratch = _runtime._BASELINE_RULES_SCRATCH
-        if (
-            not any(p.startswith("rulespec-") for p in root.resolve().parts)
-            and scratch is not None
-            and scratch.exists()
-        ):
+        if scratch is not None and scratch.exists() and not _runtime._checkout_runs_in_place():
             root = scratch / "rulespec-us"
         program_input = _tree_identity(root, {".yaml", ".yml"})
         engine = _dense_engine_identity()

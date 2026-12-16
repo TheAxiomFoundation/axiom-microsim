@@ -201,11 +201,17 @@ def test_subprocess_timeout_does_not_block_a_later_success(monkeypatch, pe_pytho
 
 @settings(max_examples=12)
 @given(
-    program=st.sampled_from(["co-snap", "federal-ctc", "federal-income-tax"]),
-    state=st.sampled_from(sorted(server.VALID_STATE_SCOPES)),
+    scope=st.one_of(
+        st.just(("co-snap", "CO")),
+        st.tuples(
+            st.sampled_from(["federal-ctc", "federal-income-tax"]),
+            st.sampled_from(sorted(server.VALID_STATE_SCOPES)),
+        ),
+    )
 )
-def test_compare_timeout_matches_the_vercel_cap(program, state):
+def test_compare_timeout_matches_the_vercel_cap(scope):
     """For every scope, the server times out before the proxy, then Vercel."""
+    program, state = scope
     web = Path(__file__).resolve().parents[1] / "web"
     route = "src/app/api/compare/route.ts"
     cap_seconds = json.loads((web / "vercel.json").read_text())["functions"][route]["maxDuration"]

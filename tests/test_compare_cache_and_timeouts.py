@@ -1,21 +1,24 @@
 """Caching, single-flight and timeout behaviour of ``POST /compare``.
 
-The PE oracle behind ``/compare`` costs minutes per run, so the endpoint
-memoises results, collapses concurrent identical requests onto one
-compute, and turns a subprocess timeout into a clean 504. None of that is
-exercised by running PolicyEngine — every test here stubs the subprocess.
+The endpoint caches results, shares one computation across concurrent
+identical requests and returns a 504 on timeout. These tests stub the
+PolicyEngine subprocess.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 from collections import OrderedDict
+from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
+from hypothesis import given, settings, strategies as st
 
 from axiom_microsim import server
 
@@ -196,12 +199,29 @@ def test_subprocess_timeout_does_not_block_a_later_success(monkeypatch, pe_pytho
     assert client.post("/compare", json=REQUEST).status_code == 200
 
 
-def test_compare_timeout_matches_the_vercel_cap():
-    """The inner timeout must stay under the 800s Vercel maxDuration."""
-    import inspect
+@settings(max_examples=12)
+@given(
+    program=st.sampled_from(["co-snap", "federal-ctc", "federal-income-tax"]),
+    state=st.sampled_from(sorted(server.VALID_STATE_SCOPES)),
+)
+def test_compare_timeout_matches_the_vercel_cap(program, state):
+    """For every scope, the server times out before the proxy, then Vercel."""
+    web = Path(__file__).resolve().parents[1] / "web"
+    route = "src/app/api/compare/route.ts"
+    cap_seconds = json.loads((web / "vercel.json").read_text())["functions"][route]["maxDuration"]
+    source = (web / route).read_text()
+    match = re.search(r"^const COMPARE_TIMEOUT_MS\s*=\s*([0-9_]+);", source, re.MULTILINE)
+    assert match, "missing compare route timeout"
+    route_ms = int(match.group(1))
+    assert "signal: AbortSignal.timeout(COMPARE_TIMEOUT_MS)" in source
+    assert "headersTimeout: COMPARE_TIMEOUT_MS" in source
+    assert "bodyTimeout: COMPARE_TIMEOUT_MS" in source
 
-    source = inspect.getsource(server._run_pe_subprocess)
-    assert "timeout=780" in source
+    with patch.object(server._subprocess, "run") as run:
+        server._run_pe_subprocess(server.CompareRequest(program=program, state=state), "[]")
+    server_seconds = run.call_args.kwargs["timeout"]
+    assert server_seconds == server._COMPARE_WAITER_TIMEOUT_SECONDS == 780
+    assert server_seconds * 1_000 < route_ms < cap_seconds * 1_000
 
 
 # --- baseline cache ---------------------------------------------------------

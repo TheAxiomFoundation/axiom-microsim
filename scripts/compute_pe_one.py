@@ -102,7 +102,7 @@ def _build_sim(year: int, overrides: list[dict] | None):
 # Baseline runs are deterministic in (program, state, year) for the same
 # population, installed PolicyEngine version and script. Include those
 # identities in the filename to reuse arrays across subprocess invocations.
-# A reform request then builds only the reform sim — roughly halving it.
+# With a cached baseline, a reform request builds only the reform simulation.
 # The cache dir is per-container scratch; the startup prewarm repopulates
 # it after a restart. Reusing identical arrays is loss-free.
 _CACHE_DIR = (

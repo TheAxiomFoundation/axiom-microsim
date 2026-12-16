@@ -194,6 +194,8 @@ image = (
     # request so nearby requests can reuse it. A request after scale-down
     # incurs a cold start.
     min_containers=0,
+    # Each container holds four inputs and eight CPUs; cap public load at two containers.
+    max_containers=2,
     scaledown_window=900,
 )
 # Let /microsim requests run while /compare is busy.

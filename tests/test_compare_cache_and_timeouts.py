@@ -32,6 +32,7 @@ PE_PAYLOAD = {
 }
 
 REQUEST = {"program": "federal-income-tax", "state": "US", "year": 2026}
+RATE_PATH = "gov.irs.income.bracket.rates.1"
 
 
 @pytest.fixture
@@ -99,8 +100,8 @@ def test_compare_cache_key_separates_distinct_overrides(monkeypatch, pe_python):
     calls = _stub_subprocess(monkeypatch, _ok)
     client = TestClient(server.app)
 
-    for value in (0.1, 0.2, 0.1):
-        body = {**REQUEST, "overrides": [{"path": "gov.irs.rate", "value": value}]}
+    for value in (0.1, 0.12, 0.1):
+        body = {**REQUEST, "overrides": [{"path": RATE_PATH, "value": value}]}
         assert client.post("/compare", json=body).status_code == 200
 
     assert len(calls) == 2, "distinct override values must not share a cache entry"
@@ -112,7 +113,7 @@ def test_compare_cache_is_bounded(monkeypatch, pe_python):
 
     overflow = server._CACHE_MAX_ENTRIES + 5
     for i in range(overflow):
-        body = {**REQUEST, "overrides": [{"path": "gov.irs.rate", "value": float(i)}]}
+        body = {**REQUEST, "overrides": [{"path": RATE_PATH, "value": 0.05 + i * 0.001}]}
         assert client.post("/compare", json=body).status_code == 200
 
     assert len(server._COMPARE_CACHE) == server._CACHE_MAX_ENTRIES
@@ -200,11 +201,17 @@ def test_subprocess_timeout_does_not_block_a_later_success(monkeypatch, pe_pytho
 
 @settings(max_examples=12)
 @given(
-    program=st.sampled_from(["co-snap", "federal-ctc", "federal-income-tax"]),
-    state=st.sampled_from(sorted(server.VALID_STATE_SCOPES)),
+    scope=st.one_of(
+        st.just(("co-snap", "CO")),
+        st.tuples(
+            st.sampled_from(["federal-ctc", "federal-income-tax"]),
+            st.sampled_from(sorted(server.VALID_STATE_SCOPES)),
+        ),
+    )
 )
-def test_compare_timeout_matches_the_vercel_cap(program, state):
+def test_compare_timeout_matches_the_vercel_cap(scope):
     """For every scope, the server times out before the proxy, then Vercel."""
+    program, state = scope
     web = Path(__file__).resolve().parents[1] / "web"
     route = "src/app/api/compare/route.ts"
     cap_seconds = json.loads((web / "vercel.json").read_text())["functions"][route]["maxDuration"]

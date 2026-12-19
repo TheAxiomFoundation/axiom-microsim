@@ -136,9 +136,7 @@ def _open_population(
                 "a valid Enhanced CPS file."
             )
         legacy_sha256 = (
-            expected_sha256
-            if expected_sha256 is not None
-            else os.environ.get(ECPS_SHA256_ENV_VAR)
+            expected_sha256 if expected_sha256 is not None else os.environ.get(ECPS_SHA256_ENV_VAR)
         )
         if legacy_sha256 is None or (expected_sha256 is None and not legacy_sha256.strip()):
             raise PopulaceVerificationError(

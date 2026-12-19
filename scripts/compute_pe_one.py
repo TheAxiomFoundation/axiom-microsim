@@ -152,8 +152,7 @@ def _build_sim(year: int, overrides: list[dict] | None):
 # The cache dir is per-container scratch; the startup prewarm repopulates
 # it after a restart. Reusing identical arrays is loss-free.
 _CACHE_DIR = (
-    Path(os.environ.get("AXIOM_PE_CACHE_DIR", tempfile.gettempdir()))
-    / "axiom-pe-baseline-cache"
+    Path(os.environ.get("AXIOM_PE_CACHE_DIR", tempfile.gettempdir())) / "axiom-pe-baseline-cache"
 )
 
 # `program` and `state` are interpolated into the cache filename below and
@@ -168,9 +167,7 @@ _KNOWN_PROGRAMS = frozenset({"federal-income-tax", "federal-ctc", "co-snap"})
 
 def _cache_path(program: str, state: str, year: int) -> Path:
     if not _SAFE_STATE.match(state or ""):
-        raise ValueError(
-            f"invalid state scope {state!r}; expected 'US' or a 2-letter state code"
-        )
+        raise ValueError(f"invalid state scope {state!r}; expected 'US' or a 2-letter state code")
     if program not in _KNOWN_PROGRAMS:
         raise ValueError(f"unknown program {program!r}")
     year = int(year)
@@ -319,15 +316,15 @@ def _comparison_result(
         return result
 
     reform_summary = _reform_summary(baseline, reform)
-    result.update({
-        "pe_total": reform_summary["reform_annual_cost"],
-        "pe_weighted_filers": float(reform["weights"][reform["values"] > 0].sum()),
-        "pe_avg_per_filer": _average_positive(reform["values"], reform["weights"]),
-        "pe_reform": reform_summary,
-        "pe_poverty_impact": _poverty_impact(
-            baseline.get("poverty"), reform.get("poverty")
-        ),
-    })
+    result.update(
+        {
+            "pe_total": reform_summary["reform_annual_cost"],
+            "pe_weighted_filers": float(reform["weights"][reform["values"] > 0].sum()),
+            "pe_avg_per_filer": _average_positive(reform["values"], reform["weights"]),
+            "pe_reform": reform_summary,
+            "pe_poverty_impact": _poverty_impact(baseline.get("poverty"), reform.get("poverty")),
+        }
+    )
     return result
 
 
@@ -401,14 +398,16 @@ def _decile_distribution(values: np.ndarray, weights: np.ndarray, axis: np.ndarr
         wm = weights[mask]
         vm = values[mask]
         total_w = float(wm.sum())
-        bins.append({
-            "decile": i,
-            "income_floor": lo,
-            "income_ceiling": hi,
-            "households_weighted": total_w,
-            "mean_monthly_benefit": float((vm * wm).sum() / total_w) if total_w else 0.0,
-            "share_receiving": float(wm[vm > 0].sum() / total_w) if total_w else 0.0,
-        })
+        bins.append(
+            {
+                "decile": i,
+                "income_floor": lo,
+                "income_ceiling": hi,
+                "households_weighted": total_w,
+                "mean_monthly_benefit": float((vm * wm).sum() / total_w) if total_w else 0.0,
+                "share_receiving": float(wm[vm > 0].sum() / total_w) if total_w else 0.0,
+            }
+        )
     return bins
 
 
@@ -418,15 +417,17 @@ def _decile_impact(delta: np.ndarray, weights: np.ndarray, axis: np.ndarray) -> 
         wm = weights[mask]
         dm = delta[mask]
         total_w = float(wm.sum())
-        bins.append({
-            "decile": i,
-            "income_floor": lo,
-            "income_ceiling": hi,
-            "households_weighted": total_w,
-            "mean_delta": float((dm * wm).sum() / total_w) if total_w else 0.0,
-            "share_winners": float(wm[dm > NOISE_FLOOR].sum() / total_w) if total_w else 0.0,
-            "share_losers": float(wm[dm < -NOISE_FLOOR].sum() / total_w) if total_w else 0.0,
-        })
+        bins.append(
+            {
+                "decile": i,
+                "income_floor": lo,
+                "income_ceiling": hi,
+                "households_weighted": total_w,
+                "mean_delta": float((dm * wm).sum() / total_w) if total_w else 0.0,
+                "share_winners": float(wm[dm > NOISE_FLOOR].sum() / total_w) if total_w else 0.0,
+                "share_losers": float(wm[dm < -NOISE_FLOOR].sum() / total_w) if total_w else 0.0,
+            }
+        )
     return bins
 
 
@@ -448,12 +449,14 @@ def _weighted_decile_masks(axis: np.ndarray, weights: np.ndarray):
         lo = cuts[i]
         hi = cuts[i + 1]
         mask = (axis >= lo) & (axis < hi) if i < 9 else (axis >= lo)
-        masks.append((
-            i + 1,
-            mask,
-            float(lo) if np.isfinite(lo) else 0.0,
-            float(hi) if np.isfinite(hi) else float(axis.max()),
-        ))
+        masks.append(
+            (
+                i + 1,
+                mask,
+                float(lo) if np.isfinite(lo) else 0.0,
+                float(hi) if np.isfinite(hi) else float(axis.max()),
+            )
+        )
     return masks
 
 
@@ -540,7 +543,9 @@ def main() -> int:
         result = run(args.program, args.state, args.year, overrides or None)
     except Exception as exc:
         sys.stderr.write(f"[PE] failed: {exc}\n")
-        import traceback; traceback.print_exc(file=sys.stderr)
+        import traceback
+
+        traceback.print_exc(file=sys.stderr)
         json.dump({"error": str(exc)}, sys.stdout)
         return 1
     json.dump(result, sys.stdout, default=_json_default)

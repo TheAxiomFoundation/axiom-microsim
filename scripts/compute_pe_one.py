@@ -37,19 +37,60 @@ import numpy as np
 # the Axiom microsim run on the *same* population (dense f0af251 pin — see
 # axiom_microsim/data/populace_loader.py for the #278 why-not-latest note).
 #
-# Priority: AXIOM_POPULACE_US_H5 (the Modal Volume copy) > legacy overrides
-# (deprecated) > the pinned populace hf:// URI with an immutable revision.
-POPULACE_HF_URI = (
-    "hf://policyengine/populace-us/populace_us_2024.h5"
-    "@populace-us-2024-f0af251-703bd81a565c-20260620T201958Z"
-)
-LOCAL_ECPS_PATH = Path("~/Downloads/enhanced_cps_2024.h5").expanduser()
-ECPS_PATH = (
-    os.environ.get("AXIOM_POPULACE_US_H5")
-    or os.environ.get("AXIOM_PE_ECPS_PATH")  # legacy override (deprecated)
-    or os.environ.get("AXIOM_ECPS_PATH")  # legacy override (deprecated)
-    or (str(LOCAL_ECPS_PATH) if LOCAL_ECPS_PATH.exists() else POPULACE_HF_URI)
-)
+# Every local or downloaded population file is sha256-verified before reading
+# or serving from the on-disk baseline cache. There is no unpinned Downloads
+# or raw hf:// fallback.
+def _import_populace_loader():
+    try:
+        from axiom_microsim.data import populace_loader
+    except ImportError:
+        repo_root = str(Path(__file__).resolve().parents[1])
+        if repo_root not in sys.path:
+            sys.path.insert(0, repo_root)
+        from axiom_microsim.data import populace_loader
+    return populace_loader
+
+
+def _resolve_verified_dataset() -> tuple[Path, str, os.stat_result]:
+    """Return ``(verified_path, sha256, fstat)`` for the PE comparison population."""
+    pl = _import_populace_loader()
+
+    pe_legacy = os.environ.get("AXIOM_PE_ECPS_PATH")
+    if pe_legacy:
+        expected = (
+            os.environ.get("AXIOM_PE_ECPS_SHA256")
+            if "AXIOM_PE_ECPS_SHA256" in os.environ
+            else os.environ.get("AXIOM_ECPS_SHA256")
+        )
+        if not expected or not expected.strip():
+            raise pl.PopulaceVerificationError(
+                "AXIOM_PE_ECPS_PATH is set without AXIOM_PE_ECPS_SHA256 or "
+                "AXIOM_ECPS_SHA256 — refusing to run on unverified population data."
+            )
+        return pl.verify_population_file_with_stat(
+            pe_legacy,
+            expected_sha256=expected,
+            label="legacy AXIOM_PE_ECPS_PATH",
+        )
+
+    ecps_legacy = os.environ.get("AXIOM_ECPS_PATH")
+    if ecps_legacy:
+        expected = os.environ.get("AXIOM_ECPS_SHA256")
+        if not expected or not expected.strip():
+            raise pl.PopulaceVerificationError(
+                "AXIOM_ECPS_PATH is set without AXIOM_ECPS_SHA256 — refusing to run "
+                "on unverified population data."
+            )
+        return pl.verify_population_file_with_stat(
+            ecps_legacy,
+            expected_sha256=expected,
+            label="legacy AXIOM_ECPS_PATH",
+        )
+
+    with pl.open_verified_populace_stream() as (_, verified, digest, st):
+        return verified, digest, st
+
+
 NOISE_FLOOR = 1.0
 
 
@@ -74,7 +115,8 @@ def _build_sim(year: int, overrides: list[dict] | None):
     target a bracket of a Scale parameter must include the bracket index,
     e.g. ``gov.irs.credits.ctc.amount.base.brackets[0].amount``.
     """
-    sys.stderr.write(f"[PE] loading {ECPS_PATH} for {year}")
+    dataset_path, _, _ = _resolve_verified_dataset()
+    sys.stderr.write(f"[PE] loading {dataset_path} for {year}")
     if overrides:
         sys.stderr.write(f" with {len(overrides)} override(s)")
     sys.stderr.write("...\n")
@@ -85,6 +127,7 @@ def _build_sim(year: int, overrides: list[dict] | None):
     reform = None
     if overrides:
         from policyengine_core.reforms import Reform  # type: ignore[import-not-found]
+
         reform_dict = {}
         period_key = f"{year}-01-01.{year}-12-31"
         for ov in overrides:
@@ -92,8 +135,11 @@ def _build_sim(year: int, overrides: list[dict] | None):
         reform = Reform.from_dict(reform_dict, country_id="us")
         sys.stderr.write(f"[PE]   built reform with {len(overrides)} override(s)\n")
 
-    sim = Microsimulation(dataset=ECPS_PATH, reform=reform) if reform \
-        else Microsimulation(dataset=ECPS_PATH)
+    sim = (
+        Microsimulation(dataset=str(dataset_path), reform=reform)
+        if reform
+        else Microsimulation(dataset=str(dataset_path))
+    )
     sys.stderr.write(f"[PE]   sim built in {time.time() - t0:.1f}s\n")
     sys.stderr.flush()
     return sim
@@ -106,8 +152,7 @@ def _build_sim(year: int, overrides: list[dict] | None):
 # The cache dir is per-container scratch; the startup prewarm repopulates
 # it after a restart. Reusing identical arrays is loss-free.
 _CACHE_DIR = (
-    Path(os.environ.get("AXIOM_PE_CACHE_DIR", tempfile.gettempdir()))
-    / "axiom-pe-baseline-cache"
+    Path(os.environ.get("AXIOM_PE_CACHE_DIR", tempfile.gettempdir())) / "axiom-pe-baseline-cache"
 )
 
 # `program` and `state` are interpolated into the cache filename below and
@@ -122,19 +167,13 @@ _KNOWN_PROGRAMS = frozenset({"federal-income-tax", "federal-ctc", "co-snap"})
 
 def _cache_path(program: str, state: str, year: int) -> Path:
     if not _SAFE_STATE.match(state or ""):
-        raise ValueError(
-            f"invalid state scope {state!r}; expected 'US' or a 2-letter state code"
-        )
+        raise ValueError(f"invalid state scope {state!r}; expected 'US' or a 2-letter state code")
     if program not in _KNOWN_PROGRAMS:
         raise ValueError(f"unknown program {program!r}")
     year = int(year)
-    if ECPS_PATH.startswith("hf://"):
-        # The default remote population URI includes an immutable revision.
-        population_identity = ECPS_PATH
-    else:
-        population = Path(ECPS_PATH).expanduser().resolve()
-        stat = population.stat()
-        population_identity = (str(population), stat.st_size, stat.st_mtime_ns)
+    verified_path, verified_sha256, stat = _resolve_verified_dataset()
+    population = verified_path.expanduser().resolve()
+    population_identity = (str(population), stat.st_size, stat.st_mtime_ns, verified_sha256)
     identity = {
         "population": population_identity,
         "policyengine_us": importlib.metadata.version("policyengine_us"),
@@ -277,15 +316,15 @@ def _comparison_result(
         return result
 
     reform_summary = _reform_summary(baseline, reform)
-    result.update({
-        "pe_total": reform_summary["reform_annual_cost"],
-        "pe_weighted_filers": float(reform["weights"][reform["values"] > 0].sum()),
-        "pe_avg_per_filer": _average_positive(reform["values"], reform["weights"]),
-        "pe_reform": reform_summary,
-        "pe_poverty_impact": _poverty_impact(
-            baseline.get("poverty"), reform.get("poverty")
-        ),
-    })
+    result.update(
+        {
+            "pe_total": reform_summary["reform_annual_cost"],
+            "pe_weighted_filers": float(reform["weights"][reform["values"] > 0].sum()),
+            "pe_avg_per_filer": _average_positive(reform["values"], reform["weights"]),
+            "pe_reform": reform_summary,
+            "pe_poverty_impact": _poverty_impact(baseline.get("poverty"), reform.get("poverty")),
+        }
+    )
     return result
 
 
@@ -359,14 +398,16 @@ def _decile_distribution(values: np.ndarray, weights: np.ndarray, axis: np.ndarr
         wm = weights[mask]
         vm = values[mask]
         total_w = float(wm.sum())
-        bins.append({
-            "decile": i,
-            "income_floor": lo,
-            "income_ceiling": hi,
-            "households_weighted": total_w,
-            "mean_monthly_benefit": float((vm * wm).sum() / total_w) if total_w else 0.0,
-            "share_receiving": float(wm[vm > 0].sum() / total_w) if total_w else 0.0,
-        })
+        bins.append(
+            {
+                "decile": i,
+                "income_floor": lo,
+                "income_ceiling": hi,
+                "households_weighted": total_w,
+                "mean_monthly_benefit": float((vm * wm).sum() / total_w) if total_w else 0.0,
+                "share_receiving": float(wm[vm > 0].sum() / total_w) if total_w else 0.0,
+            }
+        )
     return bins
 
 
@@ -376,15 +417,17 @@ def _decile_impact(delta: np.ndarray, weights: np.ndarray, axis: np.ndarray) -> 
         wm = weights[mask]
         dm = delta[mask]
         total_w = float(wm.sum())
-        bins.append({
-            "decile": i,
-            "income_floor": lo,
-            "income_ceiling": hi,
-            "households_weighted": total_w,
-            "mean_delta": float((dm * wm).sum() / total_w) if total_w else 0.0,
-            "share_winners": float(wm[dm > NOISE_FLOOR].sum() / total_w) if total_w else 0.0,
-            "share_losers": float(wm[dm < -NOISE_FLOOR].sum() / total_w) if total_w else 0.0,
-        })
+        bins.append(
+            {
+                "decile": i,
+                "income_floor": lo,
+                "income_ceiling": hi,
+                "households_weighted": total_w,
+                "mean_delta": float((dm * wm).sum() / total_w) if total_w else 0.0,
+                "share_winners": float(wm[dm > NOISE_FLOOR].sum() / total_w) if total_w else 0.0,
+                "share_losers": float(wm[dm < -NOISE_FLOOR].sum() / total_w) if total_w else 0.0,
+            }
+        )
     return bins
 
 
@@ -406,12 +449,14 @@ def _weighted_decile_masks(axis: np.ndarray, weights: np.ndarray):
         lo = cuts[i]
         hi = cuts[i + 1]
         mask = (axis >= lo) & (axis < hi) if i < 9 else (axis >= lo)
-        masks.append((
-            i + 1,
-            mask,
-            float(lo) if np.isfinite(lo) else 0.0,
-            float(hi) if np.isfinite(hi) else float(axis.max()),
-        ))
+        masks.append(
+            (
+                i + 1,
+                mask,
+                float(lo) if np.isfinite(lo) else 0.0,
+                float(hi) if np.isfinite(hi) else float(axis.max()),
+            )
+        )
     return masks
 
 
@@ -498,7 +543,9 @@ def main() -> int:
         result = run(args.program, args.state, args.year, overrides or None)
     except Exception as exc:
         sys.stderr.write(f"[PE] failed: {exc}\n")
-        import traceback; traceback.print_exc(file=sys.stderr)
+        import traceback
+
+        traceback.print_exc(file=sys.stderr)
         json.dump({"error": str(exc)}, sys.stdout)
         return 1
     json.dump(result, sys.stdout, default=_json_default)

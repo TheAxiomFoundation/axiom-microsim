@@ -50,7 +50,10 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
+from contextlib import contextmanager
 from pathlib import Path
+from typing import BinaryIO, Iterator
 
 import h5py
 import numpy as np
@@ -94,24 +97,141 @@ class PopulaceVerificationError(RuntimeError):
     """Raised when the populace artifact fails sha256 verification."""
 
 
-def sha256_of_file(path: Path | str, *, chunk_size: int = 1 << 20) -> str:
-    """Streamed sha256 of a file (populace artifacts are ~350 MB)."""
+def _sha256_stream(fh: BinaryIO, *, chunk_size: int = 1 << 20) -> str:
+    """Streamed sha256 of an open binary file handle."""
     hasher = hashlib.sha256()
-    with open(path, "rb") as fh:
-        for chunk in iter(lambda: fh.read(chunk_size), b""):
-            hasher.update(chunk)
+    for chunk in iter(lambda: fh.read(chunk_size), b""):
+        hasher.update(chunk)
     return hasher.hexdigest()
 
 
-def _verify_sha256(path: Path) -> None:
-    actual = sha256_of_file(path)
-    if actual != POPULACE_US_SHA256:
+def sha256_of_file(path: Path | str, *, chunk_size: int = 1 << 20) -> str:
+    """Streamed sha256 of a file (populace artifacts are ~350 MB)."""
+    with open(path, "rb") as fh:
+        return _sha256_stream(fh, chunk_size=chunk_size)
+
+
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def normalize_expected_sha256(expected_sha256: str | None) -> str:
+    """Return a validated lowercase 64-hex sha256 (default: pinned populace)."""
+    raw = POPULACE_US_SHA256 if expected_sha256 is None else expected_sha256
+    normalized = raw.strip().lower() if isinstance(raw, str) else ""
+    if not _SHA256_RE.fullmatch(normalized):
         raise PopulaceVerificationError(
-            "artifact hash mismatch — refusing to run on unverified "
-            f"population data. Expected sha256 {POPULACE_US_SHA256} for "
-            f"{POPULACE_US_REPO}@{POPULACE_US_REVISION}/{POPULACE_US_FILENAME}, "
-            f"but {path} hashed to {actual}."
+            "invalid expected sha256 — refusing to run on unverified "
+            f"population data (got {expected_sha256!r})."
         )
+    return normalized
+
+
+@contextmanager
+def verified_population_stream(
+    path: Path | str,
+    *,
+    expected_sha256: str | None = None,
+    additional_expected_sha256: str | None = None,
+    label: str | None = None,
+) -> Iterator[tuple[BinaryIO, Path, str, os.stat_result]]:
+    """Open ``path`` once, verify its sha256 and stat from the same fd, and rewind.
+
+    Opening a single file descriptor avoids path-reopen TOCTOU between hash
+    verification and HDF5 parsing, and guarantees that ``os.fstat`` metadata
+    matches the exact bytes hashed.
+    """
+    resolved = Path(path).expanduser()
+    if not resolved.exists():
+        raise FileNotFoundError(f"population file not found at {resolved}.")
+    expected = normalize_expected_sha256(expected_sha256)
+    extra_expected = (
+        normalize_expected_sha256(additional_expected_sha256)
+        if additional_expected_sha256 is not None
+        else None
+    )
+    target = label or f"{POPULACE_US_REPO}@{POPULACE_US_REVISION}/{POPULACE_US_FILENAME}"
+    with resolved.open("rb") as fh:
+        st = os.fstat(fh.fileno())
+        actual = _sha256_stream(fh)
+        if actual != expected:
+            raise PopulaceVerificationError(
+                "artifact hash mismatch — refusing to run on unverified "
+                f"population data. Expected sha256 {expected} for {target}, "
+                f"but {resolved} hashed to {actual}."
+            )
+        if extra_expected is not None and actual != extra_expected:
+            raise PopulaceVerificationError(
+                "artifact hash mismatch — refusing to run on unverified "
+                f"population data. Expected sha256 {extra_expected} for {target}, "
+                f"but {resolved} hashed to {actual}."
+            )
+        fh.seek(0)
+        yield fh, resolved, actual, st
+
+
+def verify_population_file_with_stat(
+    path: Path | str,
+    *,
+    expected_sha256: str | None = None,
+    label: str | None = None,
+) -> tuple[Path, str, os.stat_result]:
+    """Verify ``path`` and return ``(expanded_path, sha256, fstat)`` from one open fd."""
+    with verified_population_stream(
+        path,
+        expected_sha256=expected_sha256,
+        label=label,
+    ) as (_, resolved, actual, st):
+        return resolved, actual, st
+
+
+def verify_population_file(
+    path: Path | str,
+    *,
+    expected_sha256: str | None = None,
+    label: str | None = None,
+) -> tuple[Path, str]:
+    """Verify ``path`` exists and matches ``expected_sha256`` (default: pinned populace)."""
+    resolved, actual, _ = verify_population_file_with_stat(
+        path,
+        expected_sha256=expected_sha256,
+        label=label,
+    )
+    return resolved, actual
+
+
+def _verify_sha256(path: Path) -> str:
+    _, digest = verify_population_file(path)
+    return digest
+
+
+def _locate_populace_path() -> Path:
+    override = os.environ.get(POPULACE_ENV_VAR)
+    if override:
+        path = Path(override).expanduser()
+        if not path.exists():
+            raise FileNotFoundError(
+                f"{POPULACE_ENV_VAR}={override!r} does not exist. Unset it to "
+                "download the pinned populace artifact, or point it at a local "
+                f"copy of {POPULACE_US_FILENAME} "
+                f"({POPULACE_US_REPO}@{POPULACE_US_REVISION})."
+            )
+        return path
+    return _download_pinned()
+
+
+@contextmanager
+def open_verified_populace_stream(
+    *,
+    expected_sha256: str | None = None,
+) -> Iterator[tuple[BinaryIO, Path, str, os.stat_result]]:
+    """Locate the pinned populace artifact, open once, verify sha256, and yield the stream."""
+    path = _locate_populace_path()
+    with verified_population_stream(
+        path,
+        expected_sha256=POPULACE_US_SHA256,
+        additional_expected_sha256=expected_sha256,
+    ) as verified:
+        yield verified
 
 
 def _download_pinned() -> Path:
@@ -141,7 +261,7 @@ def _download_pinned() -> Path:
     return Path(local)
 
 
-def resolve_populace_path(*, verify: bool = True) -> Path:
+def resolve_populace_path(*, expected_sha256: str | None = None) -> Path:
     """Return a local path to the **verified** pinned populace-US artifact.
 
     Resolution priority:
@@ -153,27 +273,14 @@ def resolve_populace_path(*, verify: bool = True) -> Path:
        :data:`POPULACE_US_REPO`@:data:`POPULACE_US_REVISION`, then
        sha256-verified.
 
-    There is **no unpinned fallback**: we never silently resolve to
-    Hugging Face ``latest`` (which is the #278 sparse artifact). A hash
-    mismatch raises :class:`PopulaceVerificationError` rather than running
-    on unverified population data.
+    There is **no unpinned or unverified fallback**: we never silently
+    resolve to Hugging Face ``latest`` (which is the #278 sparse artifact),
+    and sha256 verification cannot be disabled. A hash mismatch raises
+    :class:`PopulaceVerificationError` rather than running on unverified
+    population data.
     """
-    override = os.environ.get(POPULACE_ENV_VAR)
-    if override:
-        path = Path(override).expanduser()
-        if not path.exists():
-            raise FileNotFoundError(
-                f"{POPULACE_ENV_VAR}={override!r} does not exist. Unset it to "
-                "download the pinned populace artifact, or point it at a local "
-                f"copy of {POPULACE_US_FILENAME} "
-                f"({POPULACE_US_REPO}@{POPULACE_US_REVISION})."
-            )
-    else:
-        path = _download_pinned()
-
-    if verify:
-        _verify_sha256(path)
-    return path
+    with open_verified_populace_stream(expected_sha256=expected_sha256) as (_, path, _, _):
+        return path
 
 
 # --- Reading the populace HDFStore layout -----------------------------------

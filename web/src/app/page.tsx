@@ -8,6 +8,7 @@ import { StatCard } from "@/components/StatCard";
 import { WinnersLosers } from "@/components/WinnersLosers";
 import { PROGRAMS, programById, type Lever, type ProgramId } from "@/lib/levers";
 import { fmtCount, fmtCurrency } from "@/lib/format";
+import { MICROSIM_AS_OF_LINE, currentLawAsOfLine } from "@/lib/pins";
 import type { MicrosimRequest, MicrosimResponse } from "@/lib/types";
 
 const YEAR = 2026;
@@ -376,6 +377,7 @@ export default function Page() {
             </span>
           )}
         </div>
+        <p className="mt-3 text-xs text-ink-muted">{currentLawAsOfLine(YEAR)}</p>
       </section>
 
       {/* ---- Reform results (only once a reform runs) ---- */}
@@ -505,15 +507,18 @@ export default function Page() {
         )}
       </div>
 
-      <footer className="mt-8 border-t border-rule pt-4 text-xs text-ink-muted">
-        {baseline.data
-          ? `Populace sample: ${baseline.data.n_households_sampled.toLocaleString()} ${unitLabel} · ${baseline.data.n_persons_sampled.toLocaleString()} persons · `
-          : ""}
-        <code className="font-mono">populace_us_2024.h5</code> ·{" "}
-        <code className="font-mono">axiom-rules-engine</code> ·{" "}
-        <a href="https://axiom.org" className="text-accent underline">
-          axiom.org
-        </a>
+      <footer className="mt-8 space-y-1.5 border-t border-rule pt-4 text-xs text-ink-muted">
+        <div>
+          {baseline.data
+            ? `Populace sample: ${baseline.data.n_households_sampled.toLocaleString()} ${unitLabel} · ${baseline.data.n_persons_sampled.toLocaleString()} persons · `
+            : ""}
+          <code className="font-mono">populace_us_2024.h5</code> ·{" "}
+          <code className="font-mono">axiom-rules-engine</code> ·{" "}
+          <a href="https://axiom.org" className="text-accent underline">
+            axiom.org
+          </a>
+        </div>
+        <p className="font-mono text-[0.7rem] text-ink-muted">{MICROSIM_AS_OF_LINE}</p>
       </footer>
     </main>
   );

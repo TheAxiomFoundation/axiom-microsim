@@ -8,7 +8,7 @@ import { StatCard } from "@/components/StatCard";
 import { WinnersLosers } from "@/components/WinnersLosers";
 import { PROGRAMS, programById, type Lever, type ProgramId } from "@/lib/levers";
 import { fmtCount, fmtCurrency } from "@/lib/format";
-import { CURRENT_LAW_AS_OF_LINE, MICROSIM_AS_OF_LINE } from "@/lib/pins";
+import { MICROSIM_AS_OF_LINE, currentLawAsOfLine } from "@/lib/pins";
 import type { MicrosimRequest, MicrosimResponse } from "@/lib/types";
 
 const YEAR = 2026;
@@ -377,7 +377,7 @@ export default function Page() {
             </span>
           )}
         </div>
-        <p className="mt-3 text-xs text-ink-muted">{CURRENT_LAW_AS_OF_LINE}</p>
+        <p className="mt-3 text-xs text-ink-muted">{currentLawAsOfLine(YEAR)}</p>
       </section>
 
       {/* ---- Reform results (only once a reform runs) ---- */}

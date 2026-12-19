@@ -11,20 +11,26 @@ export const POPULACE_US_REVISION =
   "populace-us-2024-f0af251-703bd81a565c-20260620T201958Z";
 export const POPULACE_US_BUILT_WITH = "policyengine-us==1.729.0";
 
-const POPULACE_SHORT = POPULACE_US_REVISION.split("-").slice(0, 4).join("-");
 const POPULACE_BUILT_PE = POPULACE_US_BUILT_WITH.replace(
   /^policyengine-us==/,
   "PolicyEngine-US ",
 );
 
 export const MICROSIM_AS_OF_LINE =
-  `Rules pinned ${RULES_PIN_DATE} (deployed build not separately verified): ` +
+  `Configured pins (Modal backend deployed separately): ` +
+  `rules pinned ${RULES_PIN_DATE} (` +
   `rulespec-us ${RULESPEC_US_SHA.slice(0, 8)}, ` +
-  `rulespec-us-co ${RULESPEC_US_CO_SHA.slice(0, 8)}, ` +
-  `axiom-rules-engine ${AXIOM_RULES_ENGINE_SHA.slice(0, 8)} (${ENGINE_VERSION}); ` +
-  `${POPULACE_SHORT} (built with ${POPULACE_BUILT_PE}); ` +
+  `rulespec-us-co ${RULESPEC_US_CO_SHA.slice(0, 8)}); ` +
+  `axiom-rules-engine ${AXIOM_RULES_ENGINE_SHA.slice(0, 8)} ` +
+  `(Modal image ${ENGINE_VERSION}); ` +
+  `dataset ${POPULACE_US_REVISION} (built with ${POPULACE_BUILT_PE}); ` +
   `PolicyEngine-US comparison version unpinned.`;
 
-export const CURRENT_LAW_AS_OF_LINE =
-  `Current-law values: tax year 2026; SNAP fiscal year 2026 ` +
-  `(rulespec-us ${RULESPEC_US_SHA.slice(0, 8)}, rulespec-us-co ${RULESPEC_US_CO_SHA.slice(0, 8)}).`;
+export function currentLawAsOfLine(year: number): string {
+  return (
+    `Current-law values: tax year ${year}; SNAP fiscal year ${year} ` +
+    `(rules pinned ${RULES_PIN_DATE}: ` +
+    `rulespec-us ${RULESPEC_US_SHA.slice(0, 8)}, ` +
+    `rulespec-us-co ${RULESPEC_US_CO_SHA.slice(0, 8)}).`
+  );
+}

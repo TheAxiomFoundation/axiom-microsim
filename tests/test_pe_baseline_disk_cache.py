@@ -10,6 +10,7 @@ is a tmp_path.
 
 from __future__ import annotations
 
+import hashlib
 import importlib.metadata
 import importlib.util
 import os
@@ -21,6 +22,8 @@ import numpy as np
 import pytest
 from hypothesis import HealthCheck, given, settings, strategies as st
 
+
+from axiom_microsim.data import populace_loader
 
 ROOT = Path(__file__).resolve().parents[1]
 PE_SCRIPT = ROOT / "scripts" / "compute_pe_one.py"
@@ -48,7 +51,16 @@ def _load_pe_script_with_cache_dir(
         population = cache_root.parent / "population.h5"
         if not population.exists():
             population.write_bytes(b"population fixture")
+    monkeypatch.delenv("AXIOM_PE_ECPS_PATH", raising=False)
+    monkeypatch.delenv("AXIOM_PE_ECPS_SHA256", raising=False)
+    monkeypatch.delenv("AXIOM_ECPS_PATH", raising=False)
+    monkeypatch.delenv("AXIOM_ECPS_SHA256", raising=False)
     monkeypatch.setenv("AXIOM_POPULACE_US_H5", str(population))
+    monkeypatch.setattr(
+        populace_loader,
+        "POPULACE_US_SHA256",
+        hashlib.sha256(population.read_bytes()).hexdigest(),
+    )
     monkeypatch.setattr(importlib.metadata, "version", lambda name: pe_version)
     spec = importlib.util.spec_from_file_location("compute_pe_one_cachetest", script_path)
     assert spec is not None and spec.loader is not None
@@ -357,3 +369,53 @@ def test_repeated_baseline_inputs_never_build_a_second_sim(pe, program, state, y
 
     assert len(pe.built_sims) == built_after_first
     assert second["marker"] == first["marker"]
+
+
+def test_pe_baseline_cache_and_build_sim_reject_same_name_swap(monkeypatch, tmp_path):
+    cache_root = tmp_path / "shared-cache"
+    population = tmp_path / "population.h5"
+    population.write_bytes(b"original-pop-bytes")
+    orig_stat = population.stat()
+
+    module = _load_pe_script_with_cache_dir(monkeypatch, cache_root, population=population)
+    monkeypatch.setattr(module, "_run_program", lambda *args: _baseline(1))
+
+    # Populate the warm baseline disk cache using a stubbed _build_sim.
+    real_build_sim = module._build_sim
+    monkeypatch.setattr(module, "_build_sim", lambda year, overrides: object())
+    cached = module._baseline_run_cached(PROGRAM, STATE, YEAR)
+    assert cached["marker"] == 1
+
+    # Replace the file on disk with equal-length bytes and preserved mtime under unchanged pin.
+    replacement = b"tampered-pop-bytes"
+    assert len(replacement) == len(b"original-pop-bytes")
+    population.write_bytes(replacement)
+    os.utime(population, ns=(orig_stat.st_atime_ns, orig_stat.st_mtime_ns))
+
+    # Warm disk cache refuses the swapped population before returning any cached pickle.
+    with pytest.raises(populace_loader.PopulaceVerificationError, match="artifact hash mismatch"):
+        module._baseline_run_cached(PROGRAM, STATE, YEAR)
+
+    # _build_sim refuses the swapped population before importing or launching PolicyEngine.
+    with pytest.raises(populace_loader.PopulaceVerificationError, match="artifact hash mismatch"):
+        real_build_sim(YEAR, None)
+
+
+def test_pe_legacy_env_overrides_require_sha256(monkeypatch, tmp_path):
+    legacy = tmp_path / "legacy.h5"
+    legacy.write_bytes(b"legacy ecps bytes")
+    module = _load_pe_script_with_cache_dir(monkeypatch, tmp_path / "cache")
+
+    monkeypatch.setenv("AXIOM_PE_ECPS_PATH", str(legacy))
+    with pytest.raises(populace_loader.PopulaceVerificationError, match="AXIOM_PE_ECPS_SHA256"):
+        module._resolve_verified_dataset()
+
+    monkeypatch.delenv("AXIOM_PE_ECPS_PATH", raising=False)
+    monkeypatch.setenv("AXIOM_ECPS_PATH", str(legacy))
+    with pytest.raises(populace_loader.PopulaceVerificationError, match="AXIOM_ECPS_SHA256"):
+        module._resolve_verified_dataset()
+
+    monkeypatch.setenv("AXIOM_ECPS_SHA256", hashlib.sha256(legacy.read_bytes()).hexdigest())
+    verified_path, digest = module._resolve_verified_dataset()
+    assert verified_path == legacy
+    assert digest == hashlib.sha256(legacy.read_bytes()).hexdigest()

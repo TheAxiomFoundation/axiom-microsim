@@ -10,6 +10,7 @@ whose digest we compute on the fly.
 from __future__ import annotations
 
 import hashlib
+import os
 import warnings
 from pathlib import Path
 
@@ -58,11 +59,11 @@ def test_override_hash_mismatch_refuses_to_run(tmp_path: Path, monkeypatch) -> N
     assert "refusing to run on unverified population data" in msg
 
 
-def test_override_verify_false_skips_check(tmp_path: Path, monkeypatch) -> None:
+def test_resolve_populace_path_has_no_verify_bypass(tmp_path: Path, monkeypatch) -> None:
     bad = _write_bytes(tmp_path, b"not the pinned artifact")
     monkeypatch.setenv(pl.POPULACE_ENV_VAR, str(bad))
-    # verify=False is a deliberate dev escape; must not raise.
-    assert pl.resolve_populace_path(verify=False) == bad
+    with pytest.raises(TypeError):
+        pl.resolve_populace_path(verify=False)  # type: ignore[call-arg]
 
 
 def test_override_matching_hash_passes(tmp_path: Path, monkeypatch) -> None:
@@ -239,6 +240,7 @@ def test_ecps_env_var_emits_deprecation_warning(tmp_path: Path, monkeypatch) -> 
         f.create_dataset("household_id/2024", data=np.array([1, 2]))
     monkeypatch.delenv(pl.POPULACE_ENV_VAR, raising=False)
     monkeypatch.setenv("AXIOM_ECPS_PATH", str(ecps))
+    monkeypatch.setenv("AXIOM_ECPS_SHA256", pl.sha256_of_file(ecps))
 
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
@@ -260,4 +262,95 @@ def test_missing_ecps_env_file_errors(tmp_path: Path, monkeypatch) -> None:
 def test_explicit_missing_path_errors(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         with el._open_population(tmp_path / "absent.h5"):
+            pass
+
+
+# --- Same-name swap and unpinned-legacy rejection ----------------------------
+
+
+def _make_equal_length_swap(original: Path, replacement_values: list[float]) -> bytes:
+    """Build a distinct valid HDF5 file with the exact same byte length as ``original``."""
+    target_size = original.stat().st_size
+    alt = original.parent / f"{original.stem}.alt.h5"
+    with h5py.File(alt, "w") as f:
+        f.create_dataset("household_id/2024", data=np.array(replacement_values, dtype=np.float64))
+    raw = alt.read_bytes()
+    alt.unlink()
+    assert len(raw) <= target_size, f"alt ({len(raw)}) exceeded original ({target_size})"
+    padded = raw + b"\x00" * (target_size - len(raw))
+    assert len(padded) == target_size
+    assert hashlib.sha256(padded).hexdigest() != pl.sha256_of_file(original)
+    return padded
+
+
+def test_ecps_env_var_without_sha256_refuses_to_open(tmp_path: Path, monkeypatch) -> None:
+    ecps = tmp_path / "flat.h5"
+    with h5py.File(ecps, "w") as f:
+        f.create_dataset("household_id/2024", data=np.array([1.0, 2.0]))
+    monkeypatch.delenv(pl.POPULACE_ENV_VAR, raising=False)
+    monkeypatch.setenv("AXIOM_ECPS_PATH", str(ecps))
+    monkeypatch.delenv("AXIOM_ECPS_SHA256", raising=False)
+
+    with pytest.raises(pl.PopulaceVerificationError, match="AXIOM_ECPS_SHA256"):
+        with el._open_population(None):
+            pass
+
+
+def test_rejects_same_name_swap_populace_override(tmp_path: Path, monkeypatch) -> None:
+    p = _make_populace_like(tmp_path)
+    pinned_sha = pl.sha256_of_file(p)
+    orig_stat = p.stat()
+    monkeypatch.setattr(pl, "POPULACE_US_SHA256", pinned_sha)
+    monkeypatch.setenv(pl.POPULACE_ENV_VAR, str(p))
+    monkeypatch.delenv("AXIOM_ECPS_PATH", raising=False)
+
+    assert el.load_state("CO").n_households == 2
+
+    swapped = _make_equal_length_swap(p, [99.0, 100.0])
+    p.write_bytes(swapped)
+    os.utime(p, ns=(orig_stat.st_atime_ns, orig_stat.st_mtime_ns))
+
+    with pytest.raises(pl.PopulaceVerificationError, match="artifact hash mismatch"):
+        el.load_state("CO")
+
+
+def test_rejects_same_name_swap_explicit_path(tmp_path: Path, monkeypatch) -> None:
+    p = _make_populace_like(tmp_path)
+    pinned_sha = pl.sha256_of_file(p)
+    orig_stat = p.stat()
+    monkeypatch.setattr(pl, "POPULACE_US_SHA256", pinned_sha)
+
+    with el._open_population(p) as src:
+        assert isinstance(src, el._PopulaceColumnReader)
+
+    swapped = _make_equal_length_swap(p, [42.0, 43.0])
+    p.write_bytes(swapped)
+    os.utime(p, ns=(orig_stat.st_atime_ns, orig_stat.st_mtime_ns))
+
+    with pytest.raises(pl.PopulaceVerificationError, match="artifact hash mismatch"):
+        with el._open_population(p):
+            pass
+
+
+def test_rejects_same_name_swap_legacy_ecps(tmp_path: Path, monkeypatch) -> None:
+    ecps = tmp_path / "flat.h5"
+    with h5py.File(ecps, "w") as f:
+        f.create_dataset("household_id/2024", data=np.array([1.0, 2.0], dtype=np.float64))
+    pinned_sha = pl.sha256_of_file(ecps)
+    orig_stat = ecps.stat()
+    monkeypatch.delenv(pl.POPULACE_ENV_VAR, raising=False)
+    monkeypatch.setenv("AXIOM_ECPS_PATH", str(ecps))
+    monkeypatch.setenv("AXIOM_ECPS_SHA256", pinned_sha)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)
+        with el._open_population(None) as src:
+            assert isinstance(src, el._EcpsColumnReader)
+
+    swapped = _make_equal_length_swap(ecps, [7.0, 8.0])
+    ecps.write_bytes(swapped)
+    os.utime(ecps, ns=(orig_stat.st_atime_ns, orig_stat.st_mtime_ns))
+
+    with pytest.raises(pl.PopulaceVerificationError, match="artifact hash mismatch"):
+        with el._open_population(None):
             pass

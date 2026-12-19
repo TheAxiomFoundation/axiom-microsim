@@ -37,19 +37,56 @@ import numpy as np
 # the Axiom microsim run on the *same* population (dense f0af251 pin — see
 # axiom_microsim/data/populace_loader.py for the #278 why-not-latest note).
 #
-# Priority: AXIOM_POPULACE_US_H5 (the Modal Volume copy) > legacy overrides
-# (deprecated) > the pinned populace hf:// URI with an immutable revision.
-POPULACE_HF_URI = (
-    "hf://policyengine/populace-us/populace_us_2024.h5"
-    "@populace-us-2024-f0af251-703bd81a565c-20260620T201958Z"
-)
-LOCAL_ECPS_PATH = Path("~/Downloads/enhanced_cps_2024.h5").expanduser()
-ECPS_PATH = (
-    os.environ.get("AXIOM_POPULACE_US_H5")
-    or os.environ.get("AXIOM_PE_ECPS_PATH")  # legacy override (deprecated)
-    or os.environ.get("AXIOM_ECPS_PATH")  # legacy override (deprecated)
-    or (str(LOCAL_ECPS_PATH) if LOCAL_ECPS_PATH.exists() else POPULACE_HF_URI)
-)
+# Every local or downloaded population file is sha256-verified before reading
+# or serving from the on-disk baseline cache. There is no unpinned Downloads
+# or raw hf:// fallback.
+def _import_populace_loader():
+    try:
+        from axiom_microsim.data import populace_loader
+    except ImportError:
+        repo_root = str(Path(__file__).resolve().parents[1])
+        if repo_root not in sys.path:
+            sys.path.insert(0, repo_root)
+        from axiom_microsim.data import populace_loader
+    return populace_loader
+
+
+def _resolve_verified_dataset() -> tuple[Path, str]:
+    """Return ``(verified_path, sha256)`` for the PE comparison population."""
+    pl = _import_populace_loader()
+
+    pe_legacy = os.environ.get("AXIOM_PE_ECPS_PATH")
+    if pe_legacy:
+        expected = os.environ.get("AXIOM_PE_ECPS_SHA256") or os.environ.get("AXIOM_ECPS_SHA256")
+        if not expected:
+            raise pl.PopulaceVerificationError(
+                "AXIOM_PE_ECPS_PATH is set without AXIOM_PE_ECPS_SHA256 or "
+                "AXIOM_ECPS_SHA256 — refusing to run on unverified population data."
+            )
+        return pl.verify_population_file(
+            pe_legacy,
+            expected_sha256=expected,
+            label="legacy AXIOM_PE_ECPS_PATH",
+        )
+
+    ecps_legacy = os.environ.get("AXIOM_ECPS_PATH")
+    if ecps_legacy:
+        expected = os.environ.get("AXIOM_ECPS_SHA256")
+        if not expected:
+            raise pl.PopulaceVerificationError(
+                "AXIOM_ECPS_PATH is set without AXIOM_ECPS_SHA256 — refusing to run "
+                "on unverified population data."
+            )
+        return pl.verify_population_file(
+            ecps_legacy,
+            expected_sha256=expected,
+            label="legacy AXIOM_ECPS_PATH",
+        )
+
+    verified = pl.resolve_populace_path()
+    return verified, pl.POPULACE_US_SHA256
+
+
 NOISE_FLOOR = 1.0
 
 
@@ -74,7 +111,8 @@ def _build_sim(year: int, overrides: list[dict] | None):
     target a bracket of a Scale parameter must include the bracket index,
     e.g. ``gov.irs.credits.ctc.amount.base.brackets[0].amount``.
     """
-    sys.stderr.write(f"[PE] loading {ECPS_PATH} for {year}")
+    dataset_path, _ = _resolve_verified_dataset()
+    sys.stderr.write(f"[PE] loading {dataset_path} for {year}")
     if overrides:
         sys.stderr.write(f" with {len(overrides)} override(s)")
     sys.stderr.write("...\n")
@@ -85,6 +123,7 @@ def _build_sim(year: int, overrides: list[dict] | None):
     reform = None
     if overrides:
         from policyengine_core.reforms import Reform  # type: ignore[import-not-found]
+
         reform_dict = {}
         period_key = f"{year}-01-01.{year}-12-31"
         for ov in overrides:
@@ -92,8 +131,11 @@ def _build_sim(year: int, overrides: list[dict] | None):
         reform = Reform.from_dict(reform_dict, country_id="us")
         sys.stderr.write(f"[PE]   built reform with {len(overrides)} override(s)\n")
 
-    sim = Microsimulation(dataset=ECPS_PATH, reform=reform) if reform \
-        else Microsimulation(dataset=ECPS_PATH)
+    sim = (
+        Microsimulation(dataset=str(dataset_path), reform=reform)
+        if reform
+        else Microsimulation(dataset=str(dataset_path))
+    )
     sys.stderr.write(f"[PE]   sim built in {time.time() - t0:.1f}s\n")
     sys.stderr.flush()
     return sim
@@ -128,13 +170,10 @@ def _cache_path(program: str, state: str, year: int) -> Path:
     if program not in _KNOWN_PROGRAMS:
         raise ValueError(f"unknown program {program!r}")
     year = int(year)
-    if ECPS_PATH.startswith("hf://"):
-        # The default remote population URI includes an immutable revision.
-        population_identity = ECPS_PATH
-    else:
-        population = Path(ECPS_PATH).expanduser().resolve()
-        stat = population.stat()
-        population_identity = (str(population), stat.st_size, stat.st_mtime_ns)
+    verified_path, verified_sha256 = _resolve_verified_dataset()
+    population = verified_path.expanduser().resolve()
+    stat = population.stat()
+    population_identity = (str(population), stat.st_size, stat.st_mtime_ns, verified_sha256)
     identity = {
         "population": population_identity,
         "policyengine_us": importlib.metadata.version("policyengine_us"),

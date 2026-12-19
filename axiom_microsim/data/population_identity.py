@@ -20,9 +20,12 @@ def file_identity(path: Path) -> tuple:
 
 def population_identity() -> tuple:
     # Match ecps_loader._open_population: an explicit legacy override wins.
-    override = os.environ.get("AXIOM_ECPS_PATH") or os.environ.get("AXIOM_POPULACE_US_H5")
+    legacy = os.environ.get("AXIOM_ECPS_PATH")
+    if legacy:
+        return (file_identity(Path(legacy)), os.environ.get("AXIOM_ECPS_SHA256"))
+    override = os.environ.get("AXIOM_POPULACE_US_H5")
     if override:
-        return file_identity(Path(override))
+        return (file_identity(Path(override)), populace_loader.POPULACE_US_SHA256)
 
     # The route has already loaded the population before looking up a baseline.
     # Resolve the downloaded pin from the HF cache without network or a second

@@ -50,6 +50,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 from pathlib import Path
 
 import h5py
@@ -103,15 +104,39 @@ def sha256_of_file(path: Path | str, *, chunk_size: int = 1 << 20) -> str:
     return hasher.hexdigest()
 
 
-def _verify_sha256(path: Path) -> None:
-    actual = sha256_of_file(path)
-    if actual != POPULACE_US_SHA256:
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def verify_population_file(
+    path: Path | str,
+    *,
+    expected_sha256: str | None = None,
+    label: str | None = None,
+) -> tuple[Path, str]:
+    """Verify ``path`` exists and matches ``expected_sha256`` (default: pinned populace)."""
+    resolved = Path(path).expanduser()
+    if not resolved.exists():
+        raise FileNotFoundError(f"population file not found at {resolved}.")
+    expected = POPULACE_US_SHA256 if expected_sha256 is None else expected_sha256.strip().lower()
+    if not _SHA256_RE.fullmatch(expected):
+        raise PopulaceVerificationError(
+            "invalid expected sha256 — refusing to run on unverified "
+            f"population data (got {expected_sha256!r})."
+        )
+    actual = sha256_of_file(resolved)
+    if actual != expected:
+        target = label or f"{POPULACE_US_REPO}@{POPULACE_US_REVISION}/{POPULACE_US_FILENAME}"
         raise PopulaceVerificationError(
             "artifact hash mismatch — refusing to run on unverified "
-            f"population data. Expected sha256 {POPULACE_US_SHA256} for "
-            f"{POPULACE_US_REPO}@{POPULACE_US_REVISION}/{POPULACE_US_FILENAME}, "
-            f"but {path} hashed to {actual}."
+            f"population data. Expected sha256 {expected} for {target}, "
+            f"but {resolved} hashed to {actual}."
         )
+    return resolved, actual
+
+
+def _verify_sha256(path: Path) -> str:
+    _, digest = verify_population_file(path)
+    return digest
 
 
 def _download_pinned() -> Path:
@@ -141,7 +166,7 @@ def _download_pinned() -> Path:
     return Path(local)
 
 
-def resolve_populace_path(*, verify: bool = True) -> Path:
+def resolve_populace_path() -> Path:
     """Return a local path to the **verified** pinned populace-US artifact.
 
     Resolution priority:
@@ -153,10 +178,11 @@ def resolve_populace_path(*, verify: bool = True) -> Path:
        :data:`POPULACE_US_REPO`@:data:`POPULACE_US_REVISION`, then
        sha256-verified.
 
-    There is **no unpinned fallback**: we never silently resolve to
-    Hugging Face ``latest`` (which is the #278 sparse artifact). A hash
-    mismatch raises :class:`PopulaceVerificationError` rather than running
-    on unverified population data.
+    There is **no unpinned or unverified fallback**: we never silently
+    resolve to Hugging Face ``latest`` (which is the #278 sparse artifact),
+    and sha256 verification cannot be disabled. A hash mismatch raises
+    :class:`PopulaceVerificationError` rather than running on unverified
+    population data.
     """
     override = os.environ.get(POPULACE_ENV_VAR)
     if override:
@@ -171,8 +197,7 @@ def resolve_populace_path(*, verify: bool = True) -> Path:
     else:
         path = _download_pinned()
 
-    if verify:
-        _verify_sha256(path)
+    _verify_sha256(path)
     return path
 
 

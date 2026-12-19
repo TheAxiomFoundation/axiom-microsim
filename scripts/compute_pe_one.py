@@ -51,19 +51,23 @@ def _import_populace_loader():
     return populace_loader
 
 
-def _resolve_verified_dataset() -> tuple[Path, str]:
-    """Return ``(verified_path, sha256)`` for the PE comparison population."""
+def _resolve_verified_dataset() -> tuple[Path, str, os.stat_result]:
+    """Return ``(verified_path, sha256, fstat)`` for the PE comparison population."""
     pl = _import_populace_loader()
 
     pe_legacy = os.environ.get("AXIOM_PE_ECPS_PATH")
     if pe_legacy:
-        expected = os.environ.get("AXIOM_PE_ECPS_SHA256") or os.environ.get("AXIOM_ECPS_SHA256")
-        if not expected:
+        expected = (
+            os.environ.get("AXIOM_PE_ECPS_SHA256")
+            if "AXIOM_PE_ECPS_SHA256" in os.environ
+            else os.environ.get("AXIOM_ECPS_SHA256")
+        )
+        if not expected or not expected.strip():
             raise pl.PopulaceVerificationError(
                 "AXIOM_PE_ECPS_PATH is set without AXIOM_PE_ECPS_SHA256 or "
                 "AXIOM_ECPS_SHA256 — refusing to run on unverified population data."
             )
-        return pl.verify_population_file(
+        return pl.verify_population_file_with_stat(
             pe_legacy,
             expected_sha256=expected,
             label="legacy AXIOM_PE_ECPS_PATH",
@@ -72,19 +76,19 @@ def _resolve_verified_dataset() -> tuple[Path, str]:
     ecps_legacy = os.environ.get("AXIOM_ECPS_PATH")
     if ecps_legacy:
         expected = os.environ.get("AXIOM_ECPS_SHA256")
-        if not expected:
+        if not expected or not expected.strip():
             raise pl.PopulaceVerificationError(
                 "AXIOM_ECPS_PATH is set without AXIOM_ECPS_SHA256 — refusing to run "
                 "on unverified population data."
             )
-        return pl.verify_population_file(
+        return pl.verify_population_file_with_stat(
             ecps_legacy,
             expected_sha256=expected,
             label="legacy AXIOM_ECPS_PATH",
         )
 
-    verified = pl.resolve_populace_path()
-    return verified, pl.POPULACE_US_SHA256
+    with pl.open_verified_populace_stream() as (_, verified, digest, st):
+        return verified, digest, st
 
 
 NOISE_FLOOR = 1.0
@@ -111,7 +115,7 @@ def _build_sim(year: int, overrides: list[dict] | None):
     target a bracket of a Scale parameter must include the bracket index,
     e.g. ``gov.irs.credits.ctc.amount.base.brackets[0].amount``.
     """
-    dataset_path, _ = _resolve_verified_dataset()
+    dataset_path, _, _ = _resolve_verified_dataset()
     sys.stderr.write(f"[PE] loading {dataset_path} for {year}")
     if overrides:
         sys.stderr.write(f" with {len(overrides)} override(s)")
@@ -170,9 +174,8 @@ def _cache_path(program: str, state: str, year: int) -> Path:
     if program not in _KNOWN_PROGRAMS:
         raise ValueError(f"unknown program {program!r}")
     year = int(year)
-    verified_path, verified_sha256 = _resolve_verified_dataset()
+    verified_path, verified_sha256, stat = _resolve_verified_dataset()
     population = verified_path.expanduser().resolve()
-    stat = population.stat()
     population_identity = (str(population), stat.st_size, stat.st_mtime_ns, verified_sha256)
     identity = {
         "population": population_identity,

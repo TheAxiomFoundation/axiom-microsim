@@ -304,14 +304,14 @@ def test_rejects_same_name_swap_populace_override(tmp_path: Path, monkeypatch) -
     monkeypatch.setenv(pl.POPULACE_ENV_VAR, str(p))
     monkeypatch.delenv("AXIOM_ECPS_PATH", raising=False)
 
-    assert el.load_state("CO").n_households == 2
+    assert el.load_state("CO", person_columns=("age", "pre_subsidy_rent")).n_households == 2
 
     swapped = _make_equal_length_swap(p, [99.0, 100.0])
     p.write_bytes(swapped)
     os.utime(p, ns=(orig_stat.st_atime_ns, orig_stat.st_mtime_ns))
 
     with pytest.raises(pl.PopulaceVerificationError, match="artifact hash mismatch"):
-        el.load_state("CO")
+        el.load_state("CO", person_columns=("age", "pre_subsidy_rent"))
 
 
 def test_rejects_same_name_swap_explicit_path(tmp_path: Path, monkeypatch) -> None:
@@ -354,3 +354,143 @@ def test_rejects_same_name_swap_legacy_ecps(tmp_path: Path, monkeypatch) -> None
     with pytest.raises(pl.PopulaceVerificationError, match="artifact hash mismatch"):
         with el._open_population(None):
             pass
+
+
+@pytest.mark.parametrize(
+    "bad_digest",
+    [
+        "",
+        "   ",
+        "deadbeef",
+        "g" * 64,
+        f"sha256:{'a' * 64}",
+    ],
+)
+def test_verify_population_file_rejects_malformed_sha256(tmp_path: Path, bad_digest: str) -> None:
+    sample = tmp_path / "sample.h5"
+    sample.write_bytes(b"population payload")
+    with pytest.raises(pl.PopulaceVerificationError, match="invalid expected sha256"):
+        pl.verify_population_file(sample, expected_sha256=bad_digest)
+
+
+def test_verify_population_file_normalizes_uppercase_and_whitespace(tmp_path: Path) -> None:
+    sample = tmp_path / "sample.h5"
+    sample.write_bytes(b"population payload")
+    digest = pl.sha256_of_file(sample)
+    resolved, actual = pl.verify_population_file(sample, expected_sha256=f"  {digest.upper()}\n")
+    assert resolved == sample
+    assert actual == digest
+
+
+def test_public_load_state_enforces_expected_sha256_and_empty_args(
+    tmp_path: Path, monkeypatch
+) -> None:
+    p = _make_populace_like(tmp_path)
+    pinned_sha = pl.sha256_of_file(p)
+
+    # Explicit path + matching expected_sha256 succeeds even when POPULACE_US_SHA256 differs.
+    batch = el.load_state(
+        "CO",
+        path=p,
+        person_columns=("age", "pre_subsidy_rent"),
+        expected_sha256=pinned_sha,
+    )
+    assert batch.n_households == 2
+
+    # Explicit path + mismatched expected_sha256 fails closed.
+    with pytest.raises(pl.PopulaceVerificationError, match="artifact hash mismatch"):
+        el.load_state(
+            "CO",
+            path=p,
+            person_columns=("age", "pre_subsidy_rent"),
+            expected_sha256="0" * 64,
+        )
+
+    # Empty string path must not silently fall back to env/default.
+    with pytest.raises(FileNotFoundError, match="empty"):
+        el.load_state("CO", path="", person_columns=("age", "pre_subsidy_rent"))
+
+    # Default / AXIOM_POPULACE_US_H5 branch also enforces caller-supplied expected_sha256.
+    monkeypatch.delenv("AXIOM_ECPS_PATH", raising=False)
+    monkeypatch.setenv(pl.POPULACE_ENV_VAR, str(p))
+    monkeypatch.setattr(pl, "POPULACE_US_SHA256", pinned_sha)
+    assert (
+        el.load_state(
+            "CO",
+            person_columns=("age", "pre_subsidy_rent"),
+            expected_sha256=pinned_sha,
+        ).n_households
+        == 2
+    )
+    with pytest.raises(pl.PopulaceVerificationError, match="artifact hash mismatch"):
+        el.load_state(
+            "CO",
+            person_columns=("age", "pre_subsidy_rent"),
+            expected_sha256="f" * 64,
+        )
+
+    # Explicit expected_sha256="" on legacy branch must not fall back to AXIOM_ECPS_SHA256.
+    ecps = tmp_path / "flat.h5"
+    with h5py.File(ecps, "w") as f:
+        f.create_dataset("household_id/2024", data=np.array([1.0, 2.0], dtype=np.float64))
+    monkeypatch.setenv("AXIOM_ECPS_PATH", str(ecps))
+    monkeypatch.setenv("AXIOM_ECPS_SHA256", pl.sha256_of_file(ecps))
+    with pytest.raises(pl.PopulaceVerificationError, match="invalid expected sha256"):
+        with el._open_population(None, expected_sha256=""):
+            pass
+
+
+def test_population_identity_verifies_on_disk_and_normalizes(tmp_path: Path, monkeypatch) -> None:
+    import huggingface_hub
+
+    from axiom_microsim.data.population_identity import population_identity
+
+    sample = tmp_path / "pop.h5"
+    sample.write_bytes(b"original-bytes-01")
+    digest = pl.sha256_of_file(sample)
+    orig_stat = sample.stat()
+
+    # Legacy override without AXIOM_ECPS_SHA256 fails closed.
+    monkeypatch.delenv(pl.POPULACE_ENV_VAR, raising=False)
+    monkeypatch.setenv("AXIOM_ECPS_PATH", str(sample))
+    monkeypatch.delenv("AXIOM_ECPS_SHA256", raising=False)
+    with pytest.raises(pl.PopulaceVerificationError, match="AXIOM_ECPS_SHA256"):
+        population_identity()
+
+    # Malformed AXIOM_ECPS_SHA256 fails closed.
+    monkeypatch.setenv("AXIOM_ECPS_SHA256", "not-a-sha")
+    with pytest.raises(pl.PopulaceVerificationError, match="invalid expected sha256"):
+        population_identity()
+
+    # Uppercase/padded AXIOM_ECPS_SHA256 normalizes to lowercase hex.
+    monkeypatch.setenv("AXIOM_ECPS_SHA256", f"  {digest.upper()}  ")
+    ident_upper = population_identity()
+    monkeypatch.setenv("AXIOM_ECPS_SHA256", digest)
+    ident_lower = population_identity()
+    assert ident_upper == ident_lower
+    assert ident_lower[1] == digest
+
+    # Same-name swap on AXIOM_ECPS_PATH fails closed.
+    sample.write_bytes(b"tampered-bytes-99")
+    os.utime(sample, ns=(orig_stat.st_atime_ns, orig_stat.st_mtime_ns))
+    with pytest.raises(pl.PopulaceVerificationError, match="artifact hash mismatch"):
+        population_identity()
+
+    # Restore original bytes and verify same-name swap on AXIOM_POPULACE_US_H5 and HF cache.
+    sample.write_bytes(b"original-bytes-01")
+    os.utime(sample, ns=(orig_stat.st_atime_ns, orig_stat.st_mtime_ns))
+    monkeypatch.delenv("AXIOM_ECPS_PATH", raising=False)
+    monkeypatch.delenv("AXIOM_ECPS_SHA256", raising=False)
+    monkeypatch.setattr(pl, "POPULACE_US_SHA256", digest)
+    monkeypatch.setenv(pl.POPULACE_ENV_VAR, str(sample))
+    assert population_identity()[1] == digest
+
+    sample.write_bytes(b"tampered-bytes-99")
+    os.utime(sample, ns=(orig_stat.st_atime_ns, orig_stat.st_mtime_ns))
+    with pytest.raises(pl.PopulaceVerificationError, match="artifact hash mismatch"):
+        population_identity()
+
+    monkeypatch.delenv(pl.POPULACE_ENV_VAR, raising=False)
+    monkeypatch.setattr(huggingface_hub, "try_to_load_from_cache", lambda *a, **kw: str(sample))
+    with pytest.raises(pl.PopulaceVerificationError, match="artifact hash mismatch"):
+        population_identity()

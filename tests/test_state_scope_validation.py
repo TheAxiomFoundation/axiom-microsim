@@ -295,9 +295,22 @@ def test_compute_pe_one_rejects_unknown_program(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("scope", ["US", "CO", "DC"])
 def test_compute_pe_one_cache_path_stays_inside_the_cache_dir(scope, monkeypatch, tmp_path):
+    import hashlib
+
+    from axiom_microsim.data import populace_loader
+
     population = tmp_path / "population.h5"
     population.write_bytes(b"population fixture")
+    monkeypatch.delenv("AXIOM_PE_ECPS_PATH", raising=False)
+    monkeypatch.delenv("AXIOM_PE_ECPS_SHA256", raising=False)
+    monkeypatch.delenv("AXIOM_ECPS_PATH", raising=False)
+    monkeypatch.delenv("AXIOM_ECPS_SHA256", raising=False)
     monkeypatch.setenv("AXIOM_POPULACE_US_H5", str(population))
+    monkeypatch.setattr(
+        populace_loader,
+        "POPULACE_US_SHA256",
+        hashlib.sha256(population.read_bytes()).hexdigest(),
+    )
     monkeypatch.setattr("importlib.metadata.version", lambda name: "test-policyengine-us")
     pe = _load_pe_script()
     monkeypatch.setattr(pe, "_CACHE_DIR", tmp_path)

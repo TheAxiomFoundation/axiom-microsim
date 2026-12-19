@@ -49,8 +49,8 @@ import numpy as np
 from .populace_loader import (
     PopulaceReader,
     PopulaceVerificationError,
-    resolve_populace_path,
-    verify_population_file,
+    open_verified_populace_stream,
+    verified_population_stream,
 )
 
 
@@ -114,15 +114,18 @@ def _open_population(
     3. ``$AXIOM_POPULACE_US_H5`` / pinned populace download (default, always
        sha256-verified).
     """
-    explicit = Path(path) if path else None
-    ecps_override = os.environ.get(ECPS_ENV_VAR)
-
-    if explicit is not None:
-        verified, _ = verify_population_file(explicit, expected_sha256=expected_sha256)
-        with h5py.File(verified, "r") as f:
-            yield _reader_for(f)
+    if path is not None:
+        if isinstance(path, str) and not path.strip():
+            raise FileNotFoundError("population path must not be empty.")
+        with verified_population_stream(
+            Path(path),
+            expected_sha256=expected_sha256,
+        ) as (fh, _, _, _):
+            with h5py.File(fh, "r") as f:
+                yield _reader_for(f)
         return
 
+    ecps_override = os.environ.get(ECPS_ENV_VAR)
     if ecps_override:
         # Legacy path chosen explicitly by the operator; must still be pinned by sha256.
         legacy = Path(ecps_override).expanduser()
@@ -132,36 +135,40 @@ def _open_population(
                 "use the pinned populace artifact (the default), or point it at "
                 "a valid Enhanced CPS file."
             )
-        legacy_sha256 = expected_sha256 or os.environ.get(ECPS_SHA256_ENV_VAR)
-        if not legacy_sha256:
+        legacy_sha256 = (
+            expected_sha256
+            if expected_sha256 is not None
+            else os.environ.get(ECPS_SHA256_ENV_VAR)
+        )
+        if legacy_sha256 is None or (expected_sha256 is None and not legacy_sha256.strip()):
             raise PopulaceVerificationError(
                 f"{ECPS_ENV_VAR} is set without {ECPS_SHA256_ENV_VAR} — refusing to run "
                 "on unverified legacy Enhanced CPS data. Set "
                 f"{ECPS_SHA256_ENV_VAR} to the file's 64-char sha256, or unset "
                 f"{ECPS_ENV_VAR} to use the pinned populace artifact."
             )
-        verify_population_file(
+        with verified_population_stream(
             legacy,
             expected_sha256=legacy_sha256,
             label=f"legacy {ECPS_ENV_VAR}",
-        )
-        warnings.warn(
-            f"{ECPS_ENV_VAR} is set: axiom-microsim is reading the legacy "
-            "Enhanced CPS (policyengine-us-data) instead of the pinned "
-            "populace artifact. This path is deprecated; migrate to populace "
-            "(unset AXIOM_ECPS_PATH, or set AXIOM_POPULACE_US_H5 to a local "
-            "pinned copy). See axiom-rebuild-plan A2.",
-            DeprecationWarning,
-            stacklevel=3,
-        )
-        with h5py.File(legacy, "r") as f:
-            yield _EcpsColumnReader(f)
+        ) as (fh, _, _, _):
+            warnings.warn(
+                f"{ECPS_ENV_VAR} is set: axiom-microsim is reading the legacy "
+                "Enhanced CPS (policyengine-us-data) instead of the pinned "
+                "populace artifact. This path is deprecated; migrate to populace "
+                "(unset AXIOM_ECPS_PATH, or set AXIOM_POPULACE_US_H5 to a local "
+                "pinned copy). See axiom-rebuild-plan A2.",
+                DeprecationWarning,
+                stacklevel=3,
+            )
+            with h5py.File(fh, "r") as f:
+                yield _EcpsColumnReader(f)
         return
 
-    # Default: pinned + sha256-verified populace artifact.
-    populace_path = resolve_populace_path()
-    with h5py.File(populace_path, "r") as f:
-        yield _PopulaceColumnReader(PopulaceReader(f))
+    # Default: pinned + sha256-verified populace artifact (single open fd).
+    with open_verified_populace_stream(expected_sha256=expected_sha256) as (fh, _, _, _):
+        with h5py.File(fh, "r") as f:
+            yield _PopulaceColumnReader(PopulaceReader(f))
 
 
 def _reader_for(f: h5py.File) -> _ColumnReader:

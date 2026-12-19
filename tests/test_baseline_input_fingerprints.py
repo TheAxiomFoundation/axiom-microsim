@@ -9,6 +9,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from axiom_microsim import server
+from axiom_microsim.data import populace_loader
 from axiom_microsim.run import microsim
 
 
@@ -34,7 +35,11 @@ def inputs(monkeypatch, tmp_path):
     monkeypatch.setattr(microsim, "RULES_US_DIR", rules)
     monkeypatch.setattr(microsim, "ENGINE_BIN", engine)
     monkeypatch.delenv("AXIOM_ECPS_PATH", raising=False)
+    monkeypatch.delenv("AXIOM_ECPS_SHA256", raising=False)
     monkeypatch.setenv("AXIOM_POPULACE_US_H5", str(population))
+    monkeypatch.setattr(
+        populace_loader, "POPULACE_US_SHA256", populace_loader.sha256_of_file(population)
+    )
     return artifacts, rules, population, engine
 
 
@@ -97,8 +102,36 @@ def test_replaced_population_recomputes(inputs, monkeypatch, program, part):
     def change():
         path = _replace(population, part)
         monkeypatch.setenv("AXIOM_POPULACE_US_H5", str(path))
+        if part == "size":
+            monkeypatch.setattr(
+                populace_loader, "POPULACE_US_SHA256", populace_loader.sha256_of_file(path)
+            )
 
     _assert_recomputed(program, change)
+
+
+def test_same_name_swap_population_refuses_warm_baseline_cache(inputs):
+    _, _, population, _ = inputs
+    orig = population.stat()
+    calls = 0
+
+    def compute():
+        nonlocal calls
+        calls += 1
+        return object()
+
+    first = server._cached_baseline("co-snap", "US", 2026, compute)
+    assert server._cached_baseline("co-snap", "US", 2026, compute) is first
+    assert calls == 1
+
+    replacement = b"new population"
+    assert len(replacement) == len(b"old population")
+    population.write_bytes(replacement)
+    os.utime(population, ns=(orig.st_atime_ns, orig.st_mtime_ns))
+
+    with pytest.raises(populace_loader.PopulaceVerificationError, match="artifact hash mismatch"):
+        server._cached_baseline("co-snap", "US", 2026, compute)
+    assert calls == 1
 
 
 @pytest.mark.parametrize("part", ["path", "size", "mtime_ns"])
@@ -129,6 +162,7 @@ def test_legacy_population_override_takes_precedence(inputs, monkeypatch, tmp_pa
     legacy = tmp_path / "legacy.h5"
     legacy.write_bytes(b"legacy")
     monkeypatch.setenv("AXIOM_ECPS_PATH", str(legacy))
+    monkeypatch.setenv("AXIOM_ECPS_SHA256", populace_loader.sha256_of_file(legacy))
     _assert_recomputed("co-snap", lambda: _replace(legacy, "mtime_ns"))
 
 

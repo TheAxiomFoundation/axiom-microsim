@@ -416,6 +416,27 @@ def test_pe_legacy_env_overrides_require_sha256(monkeypatch, tmp_path):
         module._resolve_verified_dataset()
 
     monkeypatch.setenv("AXIOM_ECPS_SHA256", hashlib.sha256(legacy.read_bytes()).hexdigest())
-    verified_path, digest = module._resolve_verified_dataset()
+    verified_path, digest, _ = module._resolve_verified_dataset()
     assert verified_path == legacy
     assert digest == hashlib.sha256(legacy.read_bytes()).hexdigest()
+
+    # AXIOM_PE_ECPS_PATH + AXIOM_PE_ECPS_SHA256 succeeds and rejects same-name swaps.
+    pe_legacy = tmp_path / "pe_legacy.h5"
+    pe_legacy.write_bytes(b"pe-legacy-bytes-1")
+    pe_sha = hashlib.sha256(pe_legacy.read_bytes()).hexdigest()
+    orig_stat = pe_legacy.stat()
+    monkeypatch.setenv("AXIOM_PE_ECPS_PATH", str(pe_legacy))
+    monkeypatch.setenv("AXIOM_PE_ECPS_SHA256", pe_sha)
+    verified_pe_path, verified_pe_sha, _ = module._resolve_verified_dataset()
+    assert verified_pe_path == pe_legacy
+    assert verified_pe_sha == pe_sha
+
+    pe_legacy.write_bytes(b"pe-tamper-bytes-9")
+    os.utime(pe_legacy, ns=(orig_stat.st_atime_ns, orig_stat.st_mtime_ns))
+    with pytest.raises(populace_loader.PopulaceVerificationError, match="artifact hash mismatch"):
+        module._resolve_verified_dataset()
+
+    # Explicit empty AXIOM_PE_ECPS_SHA256 must not silently fall back to AXIOM_ECPS_SHA256.
+    monkeypatch.setenv("AXIOM_PE_ECPS_SHA256", "")
+    with pytest.raises(populace_loader.PopulaceVerificationError, match="AXIOM_PE_ECPS_SHA256"):
+        module._resolve_verified_dataset()

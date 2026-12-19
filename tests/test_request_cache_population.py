@@ -225,11 +225,17 @@ def test_batch_digest_reads_names_and_ignores_their_order():
 def test_public_runner_request_cache_tracks_population_identity(
     program, changed_part, monkeypatch, tmp_path
 ):
+    from axiom_microsim.data import populace_loader
+
     population = tmp_path / "population.h5"
     population.write_bytes(b"population")
     original_stat = population.stat()
     monkeypatch.delenv("AXIOM_ECPS_PATH", raising=False)
+    monkeypatch.delenv("AXIOM_ECPS_SHA256", raising=False)
     monkeypatch.setenv("AXIOM_POPULACE_US_H5", str(population))
+    monkeypatch.setattr(
+        populace_loader, "POPULACE_US_SHA256", populace_loader.sha256_of_file(population)
+    )
     batch = SimpleNamespace(
         state="CO",
         n_households=2,
@@ -268,6 +274,9 @@ def test_public_runner_request_cache_tracks_population_identity(
     elif changed_part == "size":
         population.write_bytes(b"a larger population")
         os.utime(population, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
+        monkeypatch.setattr(
+            populace_loader, "POPULACE_US_SHA256", populace_loader.sha256_of_file(population)
+        )
     else:
         os.utime(
             population,

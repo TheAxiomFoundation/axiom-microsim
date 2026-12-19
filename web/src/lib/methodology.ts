@@ -148,7 +148,7 @@ export const FEDERAL_INCOME_TAX: ProgramMethodology = {
     {
       item: "Itemized deductions (§163 mortgage interest, §170(p) charity, §213 medical, etc.)",
       impact:
-        "We use the standard deduction for everyone. ~10% of filers itemize; their tax overstated.",
+        "We use the standard deduction for everyone. Roughly 10% of filers itemize (illustrative order of magnitude; unmeasured on this dataset); their tax is overstated.",
       rulesusStatus: "§163, §163/h/4/A, §170(p), §213 encoded.",
     },
     {

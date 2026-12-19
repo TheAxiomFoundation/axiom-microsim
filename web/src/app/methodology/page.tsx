@@ -1,6 +1,7 @@
 import { MethodologyEcpsPanel } from "@/components/MethodologyEcpsPanel";
 import { MethodologyPeSection } from "@/components/MethodologyPeSection";
 import { ALL_PROGRAMS, type ProgramMethodology } from "@/lib/methodology";
+import { MICROSIM_AS_OF_LINE } from "@/lib/pins";
 
 export default function MethodologyPage() {
   return (
@@ -22,6 +23,7 @@ export default function MethodologyPage() {
           where the result departs from PolicyEngine, run on the same
           data with the same parameters.
         </p>
+        <p className="mt-4 font-mono text-xs text-ink-muted">{MICROSIM_AS_OF_LINE}</p>
       </header>
 
       <Section eyebrow="01" title="Pipeline">

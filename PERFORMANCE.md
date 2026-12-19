@@ -1,6 +1,6 @@
 # Performance audit
 
-> Branch: `perf-audit`. Numbers measured on Apple M-series, local
+> Branch: `perf-audit` (measurement date and engine version not recorded). Numbers measured on Apple M-series, local
 > filesystem, warm Python process. Network round-trip from a browser
 > through Vercel → Modal adds ~300–800 ms on top of every figure here.
 

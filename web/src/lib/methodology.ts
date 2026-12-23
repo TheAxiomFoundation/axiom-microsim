@@ -318,7 +318,5 @@ export const CO_SNAP: ProgramMethodology = {
 };
 
 
-export const ALL_PROGRAMS: ProgramMethodology[] = [
-  FEDERAL_INCOME_TAX,
-  CO_SNAP,
-];
+// CO_SNAP is left out for as long as PROGRAMS in levers.ts leaves it out.
+export const ALL_PROGRAMS: ProgramMethodology[] = [FEDERAL_INCOME_TAX];

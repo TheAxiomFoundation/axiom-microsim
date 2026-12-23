@@ -422,7 +422,7 @@ def _frontend_extremes() -> list[dict[str, Any]]:
     source = re.sub(r"(: Program\[\]|: Program)(?=\s*=)", "", source)
     source = source.replace("export const PROGRAMS", "const PROGRAMS")
     source += """
-console.log(JSON.stringify(PROGRAMS.flatMap(p => p.levers.flatMap(l => [l.min, l.max].map(v => ({
+console.log(JSON.stringify([...PROGRAMS, COLORADO_SNAP].flatMap(p => p.levers.flatMap(l => [l.min, l.max].map(v => ({
   program: p.id, state: p.default_state, id: l.id, value: v,
   overrides: l.build(v), pe: l.peBuild?.(v) ?? []
 }))))));
@@ -447,6 +447,23 @@ console.log(JSON.stringify(PROGRAMS.flatMap(p => p.levers.flatMap(l => [l.min, l
         timeout=30,
     )
     return json.loads(output.stdout)
+
+
+def test_the_page_leaves_out_colorado_snap() -> None:
+    """The server gives every Colorado household $0, so no part of the page offers it."""
+    web = Path(__file__).parents[1] / "web/src"
+    offered = re.search(r"PROGRAMS: Program\[\] = \[(.*?)\];", (web / "lib/levers.ts").read_text())
+    assert offered and offered[1] == "FEDERAL_CTC, FEDERAL_INCOME_TAX"
+    explained = re.search(
+        r"ALL_PROGRAMS: ProgramMethodology\[\] = \[(.*?)\];",
+        (web / "lib/methodology.ts").read_text(),
+        re.DOTALL,
+    )
+    assert explained and explained[1] == "FEDERAL_INCOME_TAX"
+    for panel in ("MethodologyEcpsPanel", "MethodologyPeSection"):
+        assert "co-snap" not in (web / f"components/{panel}.tsx").read_text()
+    for page in ("page.tsx", "methodology/page.tsx"):
+        assert "{COLORADO_SNAP_NOTE}" in (web / "app" / page).read_text()
 
 
 def test_every_frontend_lever_accepts_both_extremes() -> None:

@@ -26,7 +26,6 @@ interface EcpsStatsResponse {
 const SCOPES: { id: string; label: string; state: string }[] = [
   { id: "federal-ctc", label: "Federal CTC · nationwide", state: "US" },
   { id: "federal-income-tax", label: "Federal income tax · nationwide", state: "US" },
-  { id: "co-snap", label: "Colorado SNAP", state: "CO" },
 ];
 
 export function MethodologyEcpsPanel() {

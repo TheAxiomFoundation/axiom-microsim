@@ -28,9 +28,8 @@ export const MICROSIM_AS_OF_LINE =
 
 export function currentLawAsOfLine(year: number): string {
   return (
-    `Current-law values: tax year ${year}; SNAP fiscal year ${year} ` +
+    `Current-law values: tax year ${year} ` +
     `(rules pinned ${RULES_PIN_DATE}: ` +
-    `rulespec-us ${RULESPEC_US_SHA.slice(0, 8)}, ` +
-    `rulespec-us-co ${RULESPEC_US_CO_SHA.slice(0, 8)}).`
+    `rulespec-us ${RULESPEC_US_SHA.slice(0, 8)}).`
   );
 }

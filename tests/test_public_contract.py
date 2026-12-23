@@ -464,6 +464,9 @@ def test_the_page_leaves_out_colorado_snap() -> None:
         assert "co-snap" not in (web / f"components/{panel}.tsx").read_text()
     for page in ("page.tsx", "methodology/page.tsx"):
         assert "{COLORADO_SNAP_NOTE}" in (web / "app" / page).read_text()
+    # The page's description and the small print name no SNAP value either.
+    for shown in ("app/layout.tsx", "lib/pins.ts"):
+        assert "SNAP" not in (web / shown).read_text()
 
 
 def test_every_frontend_lever_accepts_both_extremes() -> None:

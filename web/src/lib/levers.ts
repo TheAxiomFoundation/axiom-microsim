@@ -310,7 +310,7 @@ const FEDERAL_INCOME_TAX: Program = {
 export const PROGRAMS: Program[] = [FEDERAL_CTC, FEDERAL_INCOME_TAX];
 
 export const COLORADO_SNAP_NOTE =
-  "Colorado SNAP is off this page while we fix it. It wrongly showed $0 for every household.";
+  "Colorado SNAP is off the simulator while we fix it. It showed $0 for every household, which is wrong.";
 
 export function programById(id: ProgramId): Program {
   const p = PROGRAMS.find((p) => p.id === id);

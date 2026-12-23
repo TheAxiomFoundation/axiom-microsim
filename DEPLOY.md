@@ -6,7 +6,7 @@ Two services under PolicyEngine accounts — same layout as
 | Where | What | Why |
 |---|---|---|
 | **Modal** (`axiom-microsim`) | `axiom-rules-engine` binary + `rules-us` + `rules-us-co` + pre-compiled program artifacts + the dense PyO3 binding + `policyengine_us` (for `/compare`), behind a FastAPI app exposing `/microsim`, `/compare`, and `/ecps-stats`. Reads the pinned populace artifact from a Modal Volume. | Vercel can't run native binaries, hold the rule trees on disk, or import PolicyEngine. |
-| **Vercel** (`axiom-microsim`) | Next.js app — three program panels (CTC / federal income tax / CO SNAP), reform sliders, decile + winners-losers charts, the `/api/*` routes that proxy to Modal. | Standard Next.js deploy target. |
+| **Vercel** (`axiom-microsim`) | Next.js app — two program panels (CTC / federal income tax), reform sliders, decile + winners-losers charts, the `/api/*` routes that proxy to Modal. | Standard Next.js deploy target. |
 
 Vercel reads the Modal URL from `AXIOM_MICROSIM_URL`. Locally, when that
 env var points at a `uvicorn` process on `:8765`, `npm run dev` works

@@ -19,6 +19,7 @@ import argparse
 import hashlib
 import importlib.metadata
 import json
+import math
 import os
 import pickle
 import re
@@ -107,6 +108,18 @@ def _series(sim, var: str, period, *, map_to: str | None = None):
     return np.asarray(s.values), np.asarray(s.weights, dtype=float)
 
 
+def _check_numbers(overrides: list[dict]) -> None:
+    """Check that inputs are numbers.
+
+    The server's request models already require this of a public request. This
+    script also runs on its own, so it checks what it is about to use.
+    """
+    for ov in overrides:
+        value = ov["value"]
+        if type(value) not in (int, float) or not math.isfinite(value):
+            raise ValueError(f"the value for {ov['path']!r} must be a number")
+
+
 def _build_sim(year: int, overrides: list[dict] | None):
     """Build a Microsimulation, applying optional parametric overrides.
 
@@ -115,6 +128,7 @@ def _build_sim(year: int, overrides: list[dict] | None):
     target a bracket of a Scale parameter must include the bracket index,
     e.g. ``gov.irs.credits.ctc.amount.base.brackets[0].amount``.
     """
+    _check_numbers(overrides or [])
     dataset_path, _, _ = _resolve_verified_dataset()
     sys.stderr.write(f"[PE] loading {dataset_path} for {year}")
     if overrides:

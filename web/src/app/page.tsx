@@ -6,7 +6,13 @@ import { DecileChart } from "@/components/DecileChart";
 import { DecileImpactChart } from "@/components/DecileImpactChart";
 import { StatCard } from "@/components/StatCard";
 import { WinnersLosers } from "@/components/WinnersLosers";
-import { PROGRAMS, programById, type Lever, type ProgramId } from "@/lib/levers";
+import {
+  COLORADO_SNAP_NOTE,
+  PROGRAMS,
+  programById,
+  type Lever,
+  type ProgramId,
+} from "@/lib/levers";
 import { fmtCount, fmtCurrency } from "@/lib/format";
 import { MICROSIM_AS_OF_LINE, currentLawAsOfLine } from "@/lib/pins";
 import type { MicrosimRequest, MicrosimResponse } from "@/lib/types";
@@ -272,6 +278,7 @@ export default function Page() {
             Compare with PolicyEngine
           </label>
         </div>
+        <p className="mt-3 text-xs text-ink-secondary">{COLORADO_SNAP_NOTE}</p>
       </header>
 
       {errors.length > 0 && (

@@ -4,7 +4,7 @@ import { useState } from "react";
 
 import { fmtCount, fmtCurrency } from "@/lib/format";
 
-type ProgramId = "federal-ctc" | "federal-income-tax" | "co-snap";
+type ProgramId = "federal-ctc" | "federal-income-tax";
 
 interface PeResult {
   pe_total: number;
@@ -50,15 +50,6 @@ const SCOPES: ScopeSpec[] = [
     peLabel: "income_tax_main_rates",
     axiomNote:
       "Both compute the same §1(j) ordinary brackets variable; differences come from filing-status heuristic and our v1 AGI proxy.",
-  },
-  {
-    id: "co-snap",
-    label: "Colorado SNAP",
-    state: "CO",
-    axiomLabel: "snap_allotment (× 12 for annual)",
-    peLabel: "snap (monthly × 12)",
-    axiomNote:
-      "Axiom assumes universal citizenship + utility costs (over-eligibility). Documented as v2 gaps.",
   },
 ];
 

@@ -155,7 +155,7 @@ const SNAP_MAX_ALLOTMENT =
   "policies/usda/snap/fy-2026-cola/maximum-allotments.yaml";
 const SNAP_DEDUCTIONS = "policies/usda/snap/fy-2026-cola/deductions.yaml";
 
-const COLORADO_SNAP: Program = {
+export const COLORADO_SNAP: Program = {
   id: "co-snap",
   name: "Colorado SNAP",
   short: "CO SNAP",
@@ -305,7 +305,12 @@ const FEDERAL_INCOME_TAX: Program = {
   ],
 };
 
-export const PROGRAMS: Program[] = [FEDERAL_CTC, FEDERAL_INCOME_TAX, COLORADO_SNAP];
+// COLORADO_SNAP is left out: the server gives every household $0. The page says
+// so until that is fixed.
+export const PROGRAMS: Program[] = [FEDERAL_CTC, FEDERAL_INCOME_TAX];
+
+export const COLORADO_SNAP_NOTE =
+  "Colorado SNAP is off the simulator while we fix it. It showed $0 for every household, which is wrong.";
 
 export function programById(id: ProgramId): Program {
   const p = PROGRAMS.find((p) => p.id === id);

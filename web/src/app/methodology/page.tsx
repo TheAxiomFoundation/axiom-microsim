@@ -1,5 +1,6 @@
 import { MethodologyEcpsPanel } from "@/components/MethodologyEcpsPanel";
 import { MethodologyPeSection } from "@/components/MethodologyPeSection";
+import { COLORADO_SNAP_NOTE } from "@/lib/levers";
 import { ALL_PROGRAMS, type ProgramMethodology } from "@/lib/methodology";
 import { MICROSIM_AS_OF_LINE } from "@/lib/pins";
 
@@ -24,6 +25,7 @@ export default function MethodologyPage() {
           data with the same parameters.
         </p>
         <p className="mt-4 font-mono text-xs text-ink-muted">{MICROSIM_AS_OF_LINE}</p>
+        <p className="mt-2 text-xs text-ink-secondary">{COLORADO_SNAP_NOTE}</p>
       </header>
 
       <Section eyebrow="01" title="Pipeline">
@@ -236,7 +238,7 @@ function Pipeline() {
     {
       eyebrow: "02",
       title: "Project",
-      body: "Per-program: Populace columns → engine input slots, with the right entity grouping (Household for SNAP, TaxUnit for §1(j) and §24(h) CTC).",
+      body: "Per-program: Populace columns → engine input slots, grouped by tax unit for §1(j) and the §24(h) CTC.",
     },
     {
       eyebrow: "03",

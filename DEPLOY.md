@@ -30,6 +30,16 @@ modal token set --token-id <id> --token-secret <secret>   # PolicyEngine workspa
 modal deploy modal_app.py
 ```
 
+Every Python package in the image is pinned: `modal-constraints.txt` holds the
+versions, and `modal_app.py` names the PolicyEngine-US wheel and its hash. The
+pins are the versions the live server ran before this deploy, so a deploy of
+new code doesn't also change the models. To move a package, change its pin in its
+own pull request, and compare the results before and after.
+
+Before a deploy, note the way back: the current version number from
+`modal app history axiom-microsim`, for `modal app rollback axiom-microsim <version>`,
+and the current production deployment of the web app, for `vercel rollback <deployment>`.
+
 Modal prints a public URL of the form:
 
 ```

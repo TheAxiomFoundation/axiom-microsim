@@ -10,6 +10,7 @@ export const RULESPEC_US_CO_SHA = "ba00673d73c19f262d542cfa597b0b365a1313b7";
 export const POPULACE_US_REVISION =
   "populace-us-2024-f0af251-703bd81a565c-20260620T201958Z";
 export const POPULACE_US_BUILT_WITH = "policyengine-us==1.729.0";
+export const POLICYENGINE_US_VERSION = "1.755.5";
 
 const POPULACE_BUILT_PE = POPULACE_US_BUILT_WITH.replace(
   /^policyengine-us==/,
@@ -24,7 +25,7 @@ export const MICROSIM_AS_OF_LINE =
   `axiom-rules-engine ${AXIOM_RULES_ENGINE_SHA.slice(0, 8)} ` +
   `(Modal image ${ENGINE_VERSION}); ` +
   `dataset ${POPULACE_US_REVISION} (built with ${POPULACE_BUILT_PE}); ` +
-  `PolicyEngine-US comparison version unpinned.`;
+  `PolicyEngine-US ${POLICYENGINE_US_VERSION} for comparisons.`;
 
 export function currentLawAsOfLine(year: number): string {
   return (

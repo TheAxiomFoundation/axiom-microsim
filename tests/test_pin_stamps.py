@@ -47,7 +47,6 @@ def _ts_string_constants(source: str) -> dict[str, str]:
 
 
 def test_frontend_pins_match_modal_and_populace_loader() -> None:
-    modal_source = MODAL_APP.read_text(encoding="utf-8")
     modal_consts = _modal_string_constants()
     ts_consts = _ts_string_constants(WEB_PINS.read_text(encoding="utf-8"))
 
@@ -56,6 +55,7 @@ def test_frontend_pins_match_modal_and_populace_loader() -> None:
         "AXIOM_RULES_ENGINE_SHA",
         "RULESPEC_US_SHA",
         "RULESPEC_US_CO_SHA",
+        "POLICYENGINE_US_VERSION",
     ):
         assert ts_consts[name] == modal_consts[name], f"{name} drifted from modal_app.py"
 
@@ -63,8 +63,62 @@ def test_frontend_pins_match_modal_and_populace_loader() -> None:
     assert ts_consts["POPULACE_US_REVISION"] == populace_loader.POPULACE_US_REVISION
     assert ts_consts["POPULACE_US_BUILT_WITH"] == populace_loader.POPULACE_US_BUILT_WITH
     datetime.strptime(ts_consts["RULES_PIN_DATE"], "%B %d, %Y")
-    assert '"policyengine_us>=1.0"' in modal_source, (
-        "policyengine_us comparison spec changed in modal_app.py; update MICROSIM_AS_OF_LINE"
+
+
+def _image_calls() -> list[ast.Call]:
+    """The image's build steps in modal_app.py, first step first."""
+    tree = ast.parse(MODAL_APP.read_text(encoding="utf-8"))
+    [node] = [
+        node.value
+        for node in tree.body
+        if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "image"
+    ]
+    calls = []
+    while isinstance(node, ast.Call):
+        calls.append(node)
+        node = node.func.value
+    return calls[::-1]
+
+
+def test_every_pip_install_obeys_the_pinned_versions() -> None:
+    steps = [ast.unparse(call.func).rsplit(".", 1)[-1] for call in _image_calls()]
+    texts = [
+        ast.unparse(ast.Tuple(call.args + [k.value for k in call.keywords]))
+        for call in _image_calls()
+    ]
+    pinned = next(i for i, text in enumerate(texts) if "'PIP_CONSTRAINT': PIP_CONSTRAINTS" in text)
+    copied = next(i for i, text in enumerate(texts) if "'modal-constraints.txt'" in text)
+    installs = [
+        i
+        for i, (step, text) in enumerate(zip(steps, texts, strict=True))
+        if step == "pip_install" or "pip install" in text
+    ]
+    assert len(installs) == 4
+    assert copied < pinned < min(installs)
+    assert steps[copied] == "add_local_file" and "PIP_CONSTRAINTS" in texts[copied]
+
+
+def test_pinned_versions_are_exact() -> None:
+    lines = [
+        line
+        for line in (REPO_ROOT / "modal-constraints.txt").read_text(encoding="utf-8").splitlines()
+        if line and not line.startswith("#")
+    ]
+    assert all(re.fullmatch(r"[A-Za-z0-9_.-]+==[0-9][0-9A-Za-z.]*", line) for line in lines)
+    names = [re.sub(r"[-_.]+", "-", line.split("==")[0]).lower() for line in lines]
+    assert len(names) == len(set(names))
+    # policyengine-us comes from the wheel address in modal_app.py instead.
+    assert "policyengine-us" not in names
+    assert {"policyengine-core", "numpy", "pandas", "h5py", "tables", "fastapi"} <= set(names)
+
+
+def test_policyengine_wheel_is_the_pinned_version() -> None:
+    constants = _modal_string_constants()
+    version, wheel = constants["POLICYENGINE_US_VERSION"], constants["POLICYENGINE_US_WHEEL"]
+    assert re.fullmatch(
+        rf"https://files\.pythonhosted\.org/packages/[0-9a-f/]+/"
+        rf"policyengine_us-{re.escape(version)}-py3-none-any\.whl#sha256=[0-9a-f]{{64}}",
+        wheel,
     )
 
 

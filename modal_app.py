@@ -18,8 +18,8 @@ Deploy::
     modal deploy modal_app.py
 
 First deploy is heavy (~10-15 min) because of the Rust build + PE
-install. Subsequent deploys reuse cached layers unless ``ENGINE_VERSION``
-or any pinned SHA changes.
+install. Subsequent deploys reuse cached layers unless ``ENGINE_VERSION``,
+any pinned SHA or ``modal-constraints.txt`` changes.
 """
 
 from __future__ import annotations
@@ -40,6 +40,20 @@ AXIOM_RULES_ENGINE_SHA = "f2412104e45c49d5b90818da38211fac70419d52"
 RULESPEC_US_SHA = "d9a03f172d5d2753ec3557b4e56f778f7f72b819"
 RULESPEC_US_CO_SHA = "ba00673d73c19f262d542cfa597b0b365a1313b7"
 CO_SNAP_PROGRAM_REL = "policies/cdhs/snap/fy-2026-benefit-calculation.yaml"
+
+# Python packages. modal-constraints.txt holds the versions the live server
+# runs, and PIP_CONSTRAINT below makes every pip install in the image obey it.
+# PyPI no longer lists policyengine-us 1.755.5 but still serves its files, so
+# the wheel is named by address, and pip checks the hash. A newer version moves
+# the /compare numbers: change it on purpose, with web/src/lib/pins.ts.
+PIP_CONSTRAINTS = "/opt/modal-constraints.txt"
+POLICYENGINE_US_VERSION = "1.755.5"
+POLICYENGINE_US_WHEEL = (
+    "https://files.pythonhosted.org/packages/e3/d4/"
+    "5132f57a14079281df72d373acb9213364ebaf133ef5b2b02d5006d51b3d/"
+    "policyengine_us-1.755.5-py3-none-any.whl"
+    "#sha256=ea947da20f9d99816070fef8056a64d3ad4d044e1dbe913bb6a6f77e2b98c48d"
+)
 
 PROGRAMS_TO_COMPILE: dict[str, tuple[str, str]] = {
     # slug → (in-image dir, program path within repo)
@@ -119,6 +133,8 @@ image = (
         ignore=["federal-*.compiled.json"],
         copy=True,
     )
+    .add_local_file("modal-constraints.txt", PIP_CONSTRAINTS, copy=True)
+    .env({"PIP_CONSTRAINT": PIP_CONSTRAINTS})
     .pip_install(
         "fastapi>=0.110",
         "uvicorn>=0.27",
@@ -138,8 +154,8 @@ image = (
     )
     .pip_install(
         # PolicyEngine — used by /compare for live oracle comparison.
-        "policyengine_us>=1.0",
-        "policyengine_core>=3.0",
+        f"policyengine-us @ {POLICYENGINE_US_WHEEL}",
+        "policyengine-core",
     )
     .add_local_dir(
         ".", "/opt/axiom-microsim",
